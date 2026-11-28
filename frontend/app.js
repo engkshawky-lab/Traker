@@ -1,0 +1,672 @@
+(function(){
+"use strict";
+var FIRST="2026-11";
+var COLS=["roster","cards","links","claims","entries","staged","projects","config","time","approvals","objectives","okpis"];
+/* links (seat = person id), claims and staged are filled by api.js; they exist only for compatibility. */
+var $=function(s){return document.querySelector(s)};
+function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function curPeriod(){var d=new Date(),p=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");return p<FIRST?FIRST:p}
+function shift(p,n){var y=+p.slice(0,4),m=+p.slice(5)-1+n;y+=Math.floor(m/12);m=((m%12)+12)%12;return y+"-"+String(m+1).padStart(2,"0")}
+var MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function plabel(p){return MON[+p.slice(5)-1]+" "+p.slice(0,4)}
+function clone(o){return JSON.parse(JSON.stringify(o||{}))}
+
+var S={db:null,user:null,ready:false,me:{id:null,isOwner:false,canEdit:false,name:""},
+  roster:{},cards:{},links:{},claims:{},entries:{},staged:{},projects:{},config:{},time:{},approvals:{},objectives:{},okpis:{},oedit:null,week:"",psel:null,pedit:null,ptab:"overview",dedit:null,tsel:null,tform:null,otform:null,loaded:{},slow:false,err:"",fresh:0,
+  period:curPeriod(),viewAs:null,tab:"",sel:null,filter:"",draft:{},draftKey:"",dirty:false,pending:false,
+  names:{},namesKey:"",assign:null,moved:{}};
+
+/* ---------- model ---------- */
+function seats(){return Object.keys(S.roster).map(function(k){return S.roster[k]}).sort(function(a,b){return (a.order||0)-(b.order||0)})}
+function kpisOf(seat){var c=seat&&S.cards[seat.card];return (c&&c.kpis)||[]}
+function descendants(id){var out=[],all=seats();(function walk(pid){all.forEach(function(s){if(s.manager===pid){out.push(s);walk(s.id)}})})(id);return out}
+function uidOfSeat(id){for(var u in S.links){if(S.links[u]&&S.links[u].seat===id)return u}return null}
+function docOf(id){var u=uidOfSeat(id);return (u&&S.entries[u])||S.staged[id]||null}
+function entryOf(id,p){var u=uidOfSeat(id),e=u&&S.entries[u],x=e&&e.periods&&e.periods[p];if(x)return x;var s=S.staged[id];return (s&&s.periods&&s.periods[p])||null}
+function statusOf(id,p){var s=S.roster[id];if(!s)return "none";if(s.vacant)return "vacant";var e=entryOf(id,p);return !e?"none":e.status==="final"?"final":"draft"}
+var STAT={vacant:["Vacant",""],none:["Not filled",""],draft:["Draft","warn"],final:["Final","good"]};
+function statChip(st){var x=STAT[st]||STAT.none;return '<span class="chip '+x[1]+'">'+x[0]+'</span>'}
+function isDue(k,p){var m=+p.slice(5),f=String(k.freq||"").toLowerCase();if(f.indexOf("quarter")>=0)return m%3===0;if(f.indexOf("semi")>=0)return m%6===0;if(f.indexOf("annual")>=0||f.indexOf("year")>=0)return m===12;return true}
+function nextDue(k,p){var q=p;for(var i=0;i<12;i++){if(isDue(k,q))return q;q=shift(q,1)}return p}
+/* Job cards carry starter weights for Jan–Mar 2027 and full weights from April. */
+function wOf(k,p){var w=p<"2027-04"?k.w0:k.w;return w==null?1:+w}
+/* Scoring rule printed on the job cards: result ÷ target, capped at 120%; lower-is-better is target ÷ result. */
+function attain(k,a){if(a==null||isNaN(a)||!k.op||k.op==="base")return null;var t=+k.tv;
+  if(k.op===">=")return t<=0?100:Math.max(0,Math.min(120,a/t*100));
+  if(k.op==="<=")return a<=0?120:Math.max(0,Math.min(120,t/a*100));
+  if(k.op==="range"){var hi=+k.tv2;if(a>=t&&a<=hi)return 100;var d=a<t?t-a:a-hi,span=Math.max(Math.abs(t),Math.abs(hi),1);return Math.max(0,100-d/span*100)}
+  return null}
+function kstat(k,a){if(a==null||isNaN(a))return ["—",""];if(!k.op||k.op==="base")return ["Recorded","acc"];var x=attain(k,a);return x>=90?["On track","good"]:x>=70?["At risk","warn"]:["Off track","bad"]}
+function rawScore(seat,vals,p){var sw=0,sx=0;kpisOf(seat).forEach(function(k){if(!isDue(k,p))return;var v=vals&&vals[k.k],x=v?attain(k,v.a):null;if(x==null)return;var w=wOf(k,p);if(!w)return;sw+=w;sx+=w*x});return sw?sx/sw:null}
+function band(x){return x==null?"":x>=90?"good":x>=70?"warn":"bad"}
+function meter(x){return x==null?'<span class="mono" style="color:var(--muted)">—</span>':'<div class="meter"><i><b class="'+band(x)+'" style="width:'+Math.min(100,Math.round(x))+'%"></b></i><span>'+Math.round(x)+'%</span></div>'}
+function tgt(k){return esc(k.target||"No fixed target")}
+function roleName(r){return r==="management"?"Management":r==="leader"?"Team leader":"Engineer"}
+
+function ctx(){
+  var mine=S.me.id&&S.links[S.me.id]?S.links[S.me.id].seat:null;
+  if(mine&&!S.roster[mine])mine=null;
+  var seatId=S.viewAs||mine,seat=seatId?S.roster[seatId]:null,preview=!!S.viewAs;
+  var acct={admin:"management",executive:"management",pm:"leader",team_leader:"leader"}[S.me.role]||"user";
+  var role=preview?(seat?(seat.role||"user"):null):(seat||acct==="management"?acct:null);
+  var elevated=preview||S.me.canEdit;
+  var eff=(role==="leader"||role==="management")&&!elevated?"user":role;
+  var scope=[];
+  if(eff==="management")scope=seats().filter(function(s){return s.id!==seatId||!s.manager});
+  else if(eff==="leader")scope=descendants(seatId);
+  var claim=S.me.id&&S.claims[S.me.id]?S.claims[S.me.id].seat:null;
+  return {seatId:seatId,seat:seat,mine:mine,claim:claim,preview:preview,role:role,eff:eff,scope:scope,needsEditor:!!role&&role!=="user"&&!elevated};
+}
+function inScope(c,id){return c.scope.some(function(x){return x.id===id})}
+function canFill(c,id){return !c.preview&&!!S.db&&S.me.canEdit&&inScope(c,id)&&!S.roster[id].vacant&&(id!==c.mine||S.me.role==="admin"||S.me.role==="executive")}
+function pendingClaims(c){var out=[];for(var u in S.claims){var cl=S.claims[u];if(!cl||S.links[u]||!S.roster[cl.seat])continue;
+  if(S.me.isOwner||c.eff==="management"||inScope(c,cl.seat))out.push({uid:u,seat:cl.seat})}return out}
+
+/* ---------- writes ---------- */
+var chain=Promise.resolve();
+function write(fn,okMsg){chain=chain.then(fn).then(function(){if(okMsg)toast(okMsg)},function(e){
+  toast(e&&e.code==="invalid_argument"?"Not saved: your access level does not allow this change.":e&&e.code==="quota_exceeded"?"Not saved: the tracker's storage is full.":"Not saved. Check your connection and try again.")});return chain}
+var toastT;function toast(m){var t=$("#toast");t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(function(){t.hidden=true},4200)}
+function saveEntry(seatId,status){var c=ctx();if(!canFill(c,seatId))return;
+  var seat=S.roster[seatId],uid=uidOfSeat(seatId),periods=clone((docOf(seatId)||{}).periods);
+  var vals={};
+  if(status==="final"){var miss=kpisOf(seat).filter(function(k){var v=S.draft[k.k];return isDue(k,S.period)&&!(v&&v.a!=null&&!isNaN(v.a))}).length;if(miss){toast("Fill the "+miss+" remaining KPI"+(miss>1?"s":"")+" due this month before finalising.");render();return}}
+  if(status==="reopen"){var cur=periods[S.period];if(!cur)return;vals=cur.vals||{};status="draft"}
+  else kpisOf(seat).forEach(function(k){var v=S.draft[k.k];if(v&&(v.a!=null||v.n))vals[k.k]={a:v.a==null?null:+v.a,n:String(v.n||"").slice(0,400)}});
+  periods[S.period]={vals:vals,status:status,by:S.me.id,at:new Date().toISOString()};
+  S.dirty=false;
+  var path=uid?"entries/"+uid:"staged/"+seatId;
+  write(function(){return S.db.doc(path).set({seat:seatId,periods:periods})},status==="final"?"Finalised. "+seat.name+" can now see the result.":"Draft saved.")}
+/* Results filled before a person had an account are kept under the seat; move them once the account is linked. */
+function moveStaged(){if(!S.db||!S.me.canEdit)return;Object.keys(S.staged).forEach(function(id){var uid=uidOfSeat(id);if(!uid||S.moved[id])return;S.moved[id]=true;
+  var periods=clone(S.staged[id].periods),mine=clone((S.entries[uid]||{}).periods);for(var p in mine)periods[p]=mine[p];
+  write(function(){return S.db.doc("entries/"+uid).set({seat:id,periods:periods}).then(function(){return S.db.doc("staged/"+id).delete()})})})}
+
+/* ---------- render ---------- */
+function allLoaded(){return COLS.every(function(k){return S.loaded[k]})}
+function render(){
+  var ae=document.activeElement;
+  if(ae&&$("#view").contains(ae)&&/^(INPUT|TEXTAREA)$/.test(ae.tagName)){S.pending=true;return}
+  S.pending=false;
+  var c=ctx();
+  $("#p-label").textContent=plabel(S.period);
+  $("#p-prev").disabled=S.period<=FIRST;$("#p-next").disabled=S.period>=curPeriod();
+  var tabs=[["my","My KPIs"]];
+  if(c.seat)tabs.push(["hours","Timesheets"]);
+  if(c.seat||c.eff==="management"){tabs.push(["projects","Projects"]);tabs.push(["objectives","Objectives"])}
+  if(c.eff==="leader"||(c.eff==="management"&&c.seat&&descendants(c.seatId).length))tabs.push(["team","My team"]);
+  if(c.eff==="management")tabs.push(["company","Company"]);
+  if(S.me.canUsers)tabs.push(["access","Users"]);
+  if(S.want&&S.want!==S.tab&&tabs.some(function(t){return t[0]===S.want}))S.tab=S.want;
+  if(!tabs.some(function(t){return t[0]===S.tab}))S.tab=tabs[0][0];
+  $("#tabs").innerHTML=tabs.map(function(t){return '<a href="#'+t[0]+'"'+(t[0]===S.tab?' aria-current="page"':'')+'>'+t[1]+'</a>'}).join("");
+  var who="";
+  if(c.preview&&c.seat)who+='<span>Previewing <b>'+esc(c.seat.name)+'</b></span>';
+  who=window.TR.whoHtml()+who;
+  if(S.me.isOwner&&seats().length){
+    who+='<select id="viewas" aria-label="Preview as"><option value="">'+(c.preview?"Back to my own view":"Preview as…")+'</option>';
+    var g="";seats().forEach(function(s){if(s.vacant)return;if(s.team!==g){if(g)who+="</optgroup>";g=s.team;who+='<optgroup label="'+esc(g)+'">'}
+      who+='<option value="'+esc(s.id)+'"'+(S.viewAs===s.id?" selected":"")+'>'+esc(s.name)+' — '+esc(roleName(s.role))+'</option>'});
+    if(g)who+="</optgroup>";who+="</select>"}
+  $("#who").innerHTML=who;
+  var n="";
+  if(S.ready&&!S.db)n+='';
+  if(S.err)n+='<div class="note bad">Some data could not be loaded. Reload the page to try again.</div>';
+  else if(S.slow)n+='<div class="note warn">The data is taking long to arrive. What you see may be out of date.</div>';
+  if(c.preview)n+='<div class="note">You are previewing what <b>'+esc(c.seat?c.seat.name:"")+'</b> sees. Preview is read-only.</div>';
+  if(c.needsEditor)n+='<div class="note warn">Your job card gives you a '+esc(roleName(c.role).toLowerCase())+' view, but your account role does not include it, so only your own KPIs are shown. Ask an administrator to change your role.</div>';
+  $("#notes").innerHTML=n;
+  var v=$("#view");
+  if(S.db&&!allLoaded()){v.innerHTML='<section class="sheet"><div class="empty">Loading job cards…</div></section>';return}
+  if(S.tab==="my")v.innerHTML=viewMy(c);
+  else if(S.tab==="team")v.innerHTML=viewTeam(c);
+  else if(S.tab==="hours")v.innerHTML=viewHours(c);
+  else if(S.tab==="projects")v.innerHTML=viewProjects(c);
+  else if(S.tab==="objectives")v.innerHTML=viewObjectives(c);
+  else if(S.tab==="company")v.innerHTML=viewCompany(c);
+  else v.innerHTML=window.TR.usersHtml();
+}
+
+function titleBlock(seat,st,sc){
+  var mgr=seat.manager&&S.roster[seat.manager];
+  return '<div class="tb"><div><span class="lbl">Job card'+(seat.cardId?' · <span class="mono">'+esc(seat.cardId)+'</span>':'')+'</span><div class="name">'+esc(seat.name)+'</div><div class="sub"><span class="grade">'+esc(seat.grade||"")+'</span>'+esc(seat.title)+'</div></div>'
+   +'<div><span class="lbl">Team</span>'+esc(seat.team||"")+'<div class="sub">Reports to '+esc(seat.reportsTo||(mgr?mgr.name:"—"))+'</div></div>'
+   +'<div><span class="lbl">'+esc(plabel(S.period))+'</span>'+statChip(st)+'</div>'
+   +'<div><span class="lbl">Target attainment</span><div class="big">'+(sc==null?"—":Math.round(sc)+"%")+'</div>'+penNote(seat)+'</div></div>'}
+
+function kpiRows(seat,vals,editable){
+  var ks=kpisOf(seat);if(!ks.length)return '<div class="empty">No KPIs are recorded on this job card yet.</div>';
+  return ks.map(function(k){var due=isDue(k,S.period),v=(vals&&vals[k.k])||{},a=v.a==null?null:+v.a,st=kstat(k,a);
+    var act;
+    if(!due)act='<span class="chip">Next due '+esc(plabel(nextDue(k,S.period)))+'</span>';
+    else if(editable)act='<div class="act"><input type="number" step="any" inputmode="decimal" id="a-'+esc(k.k)+'" data-k="'+esc(k.k)+'" data-f="a" value="'+(a==null?"":esc(a))+'" aria-label="Actual for '+esc(k.name)+'"><span class="mono">'+esc(k.unit||"")+'</span></div>';
+    else act='<div class="act"><span class="val">'+(a==null?"—":esc(a))+'</span><span class="mono">'+(a==null?"":esc(k.unit||""))+'</span></div>';
+    var nt=!due?"":editable?'<input type="text" maxlength="400" id="n-'+esc(k.k)+'" data-k="'+esc(k.k)+'" data-f="n" value="'+esc(v.n||"")+'" placeholder="Evidence or note" aria-label="Note for '+esc(k.name)+'">':(v.n?'<p style="margin:0">'+esc(v.n)+'</p>':"");
+    var w=wOf(k,S.period),wt=(k.w==null&&k.w0==null)?"":(w?"Weight "+w+"%":"Not weighted until April");
+    return '<div class="kpi'+(due?"":" off")+'"><div><h3>'+esc(k.name)+'</h3>'+(k.meaning?'<p>'+esc(k.meaning)+'</p>':'')+(k.measure?'<p><b>Measured:</b> '+esc(k.measure)+'</p>':'')+(k.how?'<p><b>How to hit it:</b> '+esc(k.how)+'</p>':'')+kpiHint(seat,k)+'</div>'
+      +'<div><span class="lbl">Target · '+esc(k.freq||"Monthly")+'</span><span class="tv">'+tgt(k)+'</span>'+(k.pillar||wt?'<p style="margin:4px 0 0;font-size:12.5px;color:var(--muted)">'+esc([k.pillar,wt].filter(Boolean).join(" · "))+'</p>':'')+'</div>'
+      +'<div><span class="lbl">Actual</span>'+act+(due&&a!=null?'<div style="margin-top:6px"><span class="chip '+st[1]+'">'+st[0]+'</span></div>':'')+'</div>'
+      +'<div class="nt">'+(due&&(editable||v.n)?'<span class="lbl">Note</span>':'')+nt+'</div></div>'}).join("")}
+
+function history(seat){var h="";for(var i=5;i>=0;i--){var p=shift(S.period,-i);if(p<FIRST)continue;var e=entryOf(seat.id,p),x=e?score(seat,e.vals,p):null;
+  h+='<div><i class="'+(x==null?"none":"")+'" style="height:'+(x==null?2:Math.max(4,Math.round(Math.min(x,120)*0.5)))+'px"></i>'+(x==null?"—":Math.round(x)+"%")+'<br>'+esc(MON[+p.slice(5)-1])+'</div>'}return h}
+
+function signInBox(c){
+  return '<section class="sheet"><h2>No job card linked</h2><div class="empty">Your account is not linked to a job card yet. Ask HR or an administrator to link it under Users.</div></section>'}
+
+function viewMy(c){
+  if(!c.seat)return signInBox(c);
+  var seat=c.seat,st=statusOf(seat.id,S.period),e=entryOf(seat.id,S.period),sc=e?score(seat,e.vals,S.period):null,m=seat.manager&&S.roster[seat.manager];
+  var h='<section class="sheet">'+titleBlock(seat,st,sc)+kpiRows(seat,(e&&e.vals)||{},false);
+  h+='<div class="actions"><span class="hint">'+(st==="none"?"No results entered for "+esc(plabel(S.period))+" yet. ":st==="draft"?"These results are still a draft. ":"")+(m?'Your results are entered by '+esc(m.name)+'.':(canFill(c,seat.id)?'You enter your own results: <button class="btn sm" data-open="'+esc(seat.id)+'" data-goto="company">Fill this month</button>':''))+'</span></div>';
+  return h+'</section>'+penSheet(seat)+'<section class="sheet"><h2>Last six months · target attainment</h2><div class="hist">'+history(seat)+'</div></section>'}
+
+function requests(c){
+  if(c.preview||!S.me.canEdit)return "";
+  var list=pendingClaims(c);if(!list.length)return "";
+  resolveNames(list.map(function(x){return x.uid}));
+  return '<section class="sheet"><h2>Access requests</h2><div class="scroll"><table><thead><tr><th>Claude account</th><th>Asks to sign in as</th><th></th></tr></thead><tbody>'+list.map(function(x){var s=S.roster[x.seat];
+    return '<tr><td><b>'+esc(S.names[x.uid]||"Account name not shown")+'</b></td><td>'+esc(s.name)+'<span class="t2">'+esc(s.title)+' · '+esc(s.team)+'</span></td><td><button class="btn sm pri" data-confirm="'+esc(x.uid)+'" data-seat="'+esc(x.seat)+'">Confirm</button> <button class="btn sm" data-reject="'+esc(x.uid)+'">Reject</button></td></tr>'}).join("")+'</tbody></table></div></section>'}
+
+function peopleTable(list,c){
+  if(!list.length)return '<div class="empty">Nobody reports into this view yet.</div>';
+  return '<div class="scroll"><table><thead><tr><th>Name</th><th>Team</th><th>Status</th><th>KPIs filled</th><th>Target attainment</th><th></th></tr></thead><tbody>'+list.map(function(s){
+    var st=statusOf(s.id,S.period),e=entryOf(s.id,S.period),due=kpisOf(s).filter(function(k){return isDue(k,S.period)}),
+      done=e?due.filter(function(k){var v=e.vals&&e.vals[k.k];return v&&v.a!=null}).length:0,sc=e?score(s,e.vals,S.period):null;
+    return '<tr class="'+(s.vacant?"vac":"")+(S.sel===s.id?" sel":"")+'"><td><b>'+esc(s.name)+'</b><span class="t2"><span class="mono">'+esc(s.grade||"")+'</span> · '+esc(s.title)+'</span></td><td>'+esc(s.team||"")+'</td><td>'+statChip(st)+'</td>'
+      +'<td class="num">'+(s.vacant?"":done+" / "+due.length)+'</td><td>'+(s.vacant?"":meter(sc))+'</td><td>'+(s.vacant?"":'<button class="btn sm'+(st!=="final"&&canFill(c,s.id)?" pri":"")+'" data-open="'+esc(s.id)+'">'+(st!=="final"&&canFill(c,s.id)?"Fill KPIs":"Open")+'</button>')+'</td></tr>'}).join("")+'</tbody></table></div>'}
+
+function detail(c){
+  var s=S.sel&&S.roster[S.sel];if(!s||!inScope(c,s.id)||s.vacant)return "";
+  var st=statusOf(s.id,S.period),e=entryOf(s.id,S.period),fill=canFill(c,s.id),editable=fill&&st!=="final";
+  var key=s.id+"|"+S.period;
+  if(S.draftKey!==key||!S.dirty){S.draft=clone(e&&e.vals);S.draftKey=key;S.dirty=false}
+  var vals=editable?S.draft:((e&&e.vals)||{}),sc=score(s,vals,S.period);
+  var h='<section class="sheet" id="detail"><h2>'+(editable?"Fill KPIs":"Results")+'<span class="sp"></span><button class="btn sm" data-open="">Close</button></h2>'+titleBlock(s,st,sc)+kpiRows(s,vals,editable);
+  if(editable){var due=kpisOf(s).filter(function(k){return isDue(k,S.period)}),done=due.filter(function(k){var v=S.draft[k.k];return v&&v.a!=null&&!isNaN(v.a)}).length;
+    h+='<div class="actions"><button class="btn" data-save="draft">Save draft</button><button class="btn pri" data-save="final">Finalise month</button><span class="hint">'+done+' of '+due.length+' KPIs due this month filled'+(S.dirty?' · unsaved changes':'')+(uidOfSeat(s.id)?'':' · '+esc(s.name)+' has no confirmed account yet and will see this after signing in')+'</span></div>'}
+  else if(fill)h+='<div class="actions"><button class="btn" data-save="reopen">Reopen to correct</button><span class="hint">This month is final and visible to '+esc(s.name)+'.</span></div>';
+  else if(c.preview)h+='<div class="actions"><span class="hint">Filling is switched off in preview.</span></div>';
+  return h+'</section>'+penSheet(s)+'<section class="sheet"><h2>'+esc(s.name)+' · last six months</h2><div class="hist">'+history(s)+'</div></section>'}
+
+function tiles(list){
+  var act=list.filter(function(s){return !s.vacant}),dr=0,fin=0,sw=0,n=0;
+  act.forEach(function(s){var st=statusOf(s.id,S.period);if(st==="draft")dr++;if(st==="final")fin++;var e=entryOf(s.id,S.period),x=e?score(s,e.vals,S.period):null;if(x!=null){sw+=x;n++}});
+  return '<div class="tiles"><div><span class="lbl">People in post</span><div class="big">'+act.length+'</div></div><div><span class="lbl">Final</span><div class="big">'+fin+' / '+act.length+'</div></div><div><span class="lbl">In draft</span><div class="big">'+dr+'</div></div><div><span class="lbl">Average attainment</span><div class="big">'+(n?Math.round(sw/n)+"%":"—")+'</div></div></div>'}
+
+function kpiAverages(list){
+  var m={},order=[];
+  list.forEach(function(s){if(s.vacant)return;var e=entryOf(s.id,S.period);kpisOf(s).forEach(function(k){if(!isDue(k,S.period))return;var key=k.name+"|"+(k.target||"");if(!m[key]){m[key]={k:k,n:0,sum:0,met:0,of:0};order.push(key)}m[key].of++;var v=e&&e.vals&&e.vals[k.k];if(v&&v.a!=null){m[key].n++;m[key].sum+=+v.a;var x=attain(k,+v.a);if(x!=null&&x>=100)m[key].met++}})});
+  if(!order.length)return "";
+  return '<section class="sheet"><h2>KPI averages · '+esc(plabel(S.period))+'</h2><div class="scroll"><table><thead><tr><th>KPI</th><th>Target</th><th class="num">Average actual</th><th class="num">Filled</th><th class="num">On target</th></tr></thead><tbody>'+order.map(function(key){var x=m[key];
+    return '<tr><td>'+esc(x.k.name)+'</td><td class="mono">'+tgt(x.k)+'</td><td class="num">'+(x.n?(Math.round(x.sum/x.n*10)/10)+" "+esc(x.k.unit||""):"—")+'</td><td class="num">'+x.n+' / '+x.of+'</td><td class="num">'+(x.k.op&&x.k.op!=="base"?x.met:"—")+'</td></tr>'}).join("")+'</tbody></table></div></section>'}
+
+function viewTeam(c){
+  var list=c.eff==="management"?descendants(c.seatId):c.scope;
+  return requests(c)+'<section class="sheet"><h2>My team · '+esc(plabel(S.period))+'</h2>'+tiles(list)+peopleTable(list,c)+'</section>'+detail(c)+kpiAverages(list)}
+
+function viewCompany(c){
+  var all=seats(),teams=[];all.forEach(function(s){if(teams.indexOf(s.team)<0)teams.push(s.team)});
+  var rows=teams.map(function(t){var list=all.filter(function(s){return s.team===t}),act=list.filter(function(s){return !s.vacant}),lead=list.filter(function(s){return s.role!=="user"&&!s.vacant})[0],fin=0,sw=0,n=0;
+    act.forEach(function(s){if(statusOf(s.id,S.period)==="final")fin++;var e=entryOf(s.id,S.period),x=e?score(s,e.vals,S.period):null;if(x!=null){sw+=x;n++}});
+    return '<tr><td><b>'+esc(t)+'</b><span class="t2">'+esc(lead?lead.name:"")+'</span></td><td class="num">'+act.length+'</td><td class="num">'+(list.length-act.length)+'</td><td class="num">'+fin+' / '+act.length+'</td><td>'+meter(n?sw/n:null)+'</td></tr>'}).join("");
+  var list=all.filter(function(s){return (!S.filter||s.team===S.filter)&&inScope(c,s.id)});
+  var f='<div class="filters"><button aria-pressed="'+(!S.filter)+'" data-filter="">All</button>'+teams.map(function(t){return '<button aria-pressed="'+(S.filter===t)+'" data-filter="'+esc(t)+'">'+esc(t)+'</button>'}).join("")+'</div>';
+  return requests(c)+'<section class="sheet"><h2>Company · '+esc(plabel(S.period))+'</h2>'+tiles(all)+'<div class="scroll"><table><thead><tr><th>Team</th><th class="num">In post</th><th class="num">Vacant</th><th class="num">Final</th><th>Average attainment</th></tr></thead><tbody>'+rows+'</tbody></table></div></section>'
+    +'<section class="sheet"><h2>People<span class="sp"></span>'+f+'</h2>'+peopleTable(list,c)+'</section>'+detail(c)+kpiAverages(list)}
+
+function viewAccess(c){
+  var need={user:"Contributor",leader:"Editor",management:"Editor"};
+  resolveNames(Object.keys(S.links));
+  var rows=seats().map(function(s){var u=uidOfSeat(s.id),cell;
+    if(s.vacant)cell="";
+    else if(u)cell='<span class="chip good">Confirmed</span> <span class="t2">'+esc(S.names[u]||"Account name not shown")+'</span>';
+    else if(S.assign===s.id)cell='<input type="text" id="asg-q" placeholder="Type a colleague’s name" aria-label="Find the account for '+esc(s.name)+'" style="width:100%;max-width:240px"><div id="asg-res" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"></div>';
+    else cell='<span class="chip">No account</span>';
+    return '<tr class="'+(s.vacant?"vac":"")+'"><td><b>'+esc(s.name)+'</b><span class="t2"><span class="mono">'+esc(s.grade||"")+'</span> · '+esc(s.title)+'</span></td><td>'+esc(s.team)+'</td><td>'+esc(roleName(s.role))+'</td><td>'+esc(need[s.role||"user"])+'</td><td>'+cell+'</td><td>'+(s.vacant?"":u?'<button class="btn sm" data-unlink="'+esc(u)+'">Remove</button>':'<button class="btn sm" data-assign="'+esc(S.assign===s.id?"":s.id)+'">'+(S.assign===s.id?"Cancel":"Assign account")+'</button>')+'</td></tr>'}).join("");
+  return requests(c)+'<section class="sheet"><h2>Permission levels</h2><div class="pad"><ul class="plain"><li><b>Engineer</b> — share the page as <b>Contributor</b>. Logs daily time entries per project, requests overtime, and sees only their own job card, KPI results and projects. Cannot change KPI results.</li><li><b>Team leader / section head</b> — share as <b>Editor</b>. Fills the KPIs and approves the weekly timesheets and overtime requests of the people who report to them on the organization chart. A project manager with Editor access can also edit their own projects.</li><li><b>Management</b> — share as <b>Editor</b>. Sees every team, creates projects, sets the deduction rules and can fill or correct any card.</li><li>Everyone signs in with their own Claude account. A person’s view starts only after their account is confirmed for their seat, here or under Access requests.</li></ul></div></section>'
+   +'<section class="sheet"><h2>Seats and accounts</h2><div class="scroll"><table><thead><tr><th>Seat</th><th>Team</th><th>Permission</th><th>Share level</th><th>Account</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div></section>'}
+
+function resolveNames(ids){var key=ids.slice().sort().join(",");if(!S.user||!ids.length||key===S.namesKey)return;S.namesKey=key;
+  S.user.profiles(ids).then(function(ps){ids.forEach(function(i){S.names[i]=(ps[i]&&ps[i].name)||""});render()})}
+function link(uid,seatId,msg){if(uidOfSeat(seatId)){toast("That seat already has a confirmed account.");return}
+  write(function(){return S.db.doc("links/"+uid).set({seat:seatId,by:S.me.id,at:new Date().toISOString()})},msg)}
+
+/* ---------- projects, timesheets, quality deductions ---------- */
+var DAYS=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+function iso(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+function wkStart(d){var x=new Date(d.getFullYear(),d.getMonth(),d.getDate());x.setDate(x.getDate()-x.getDay());return iso(x)}
+function wkDay(w,i){var a=w.split("-");return new Date(+a[0],+a[1]-1,+a[2]+i)}
+function wkShift(w,n){return iso(wkDay(w,7*n))}
+function wkLabel(w){var s=wkDay(w,0),e=wkDay(w,6);return s.getDate()+" "+MON[s.getMonth()]+" – "+e.getDate()+" "+MON[e.getMonth()]+" "+e.getFullYear()}
+S.week=wkStart(new Date());
+function cfg(){var c=S.config.main||{};return {c:c.cPenalty==null?2:+c.cPenalty,b:c.bimPenalty==null?3:+c.bimPenalty,wh:c.weekHours==null?40:+c.weekHours}}
+function projects(){return Object.keys(S.projects).map(function(k){return S.projects[k]}).filter(Boolean).sort(function(a,b){return String(a.name).localeCompare(String(b.name))})}
+function onProject(pr,id){return (pr.members||[]).indexOf(id)>=0||pr.pm===id}
+
+/* A drawing coded C counts against the department's team leader and every member of that department on the project.
+   A BIM issue counts against everyone on the project, the project manager and the COO. */
+function penalties(seat,p){var out=[],g=cfg();projects().forEach(function(pr){var mem=(pr.members||[]).indexOf(seat.id)>=0;
+  (pr.deliverables||[]).forEach(function(d){if(d.code==="C"&&String(d.codeDate||"").slice(0,7)===p&&d.dept===seat.team&&(mem||seat.role==="leader"))out.push({t:"C code",pts:g.c,what:d.name,proj:pr.name})});
+  (pr.issues||[]).forEach(function(i){if(String(i.date||"").slice(0,7)===p&&(mem||pr.pm===seat.id||seat.id==="coo"))out.push({t:"BIM issue",pts:g.b,what:i.note,proj:pr.name})})});return out}
+function score(seat,vals,p){var r=rawScore(seat,vals,p);if(r==null)return null;var t=0;penalties(seat,p).forEach(function(x){t+=x.pts});return Math.max(0,r-t)}
+function penNote(seat){var l=penalties(seat,S.period),t=0;l.forEach(function(x){t+=x.pts});return l.length?'<div class="sub" style="color:var(--bad)">−'+t+' pts · '+l.length+' quality deduction'+(l.length>1?"s":"")+'</div>':""}
+function penSheet(seat){var l=penalties(seat,S.period);if(!l.length)return "";
+  return '<section class="sheet"><h2>Quality deductions · '+esc(plabel(S.period))+'</h2><div class="scroll"><table><thead><tr><th>Type</th><th>Project</th><th>Drawing or issue</th><th class="num">Points</th></tr></thead><tbody>'+l.map(function(x){
+    return '<tr><td><span class="chip bad">'+esc(x.t)+'</span></td><td>'+esc(x.proj)+'</td><td>'+esc(x.what||"")+'</td><td class="num">−'+x.pts+'</td></tr>'}).join("")+'</tbody></table></div></section>'}
+
+/* ----- timesheets ----- */
+var DEFCATS=["Modeling","Shop drawings","Coordination and clash resolution","Design review and RFIs","Quantity take-off","Revisions and comments","Meetings","Training","Other"];
+function cats(){var c=S.config.main&&S.config.main.categories;return c&&c.length?c:DEFCATS}
+function tWeek(uid,w){var t=uid&&S.time[uid];return (t&&t.weeks&&t.weeks[w])||null}
+function aWeek(uid,w){var a=uid&&S.approvals[uid];return (a&&a.weeks&&a.weeks[w])||null}
+function tStatus(uid,w){var t=tWeek(uid,w),a=aWeek(uid,w);if(!t)return "none";if(t.status==="submitted"&&a&&a.at>=t.at)return a.status==="approved"?"approved":"returned";return t.status==="submitted"?"submitted":"draft"}
+var TSTAT={none:["No entries",""],draft:["Draft","warn"],submitted:["Awaiting approval","acc"],approved:["Approved","good"],returned:["Returned","bad"]};
+function tChip(st){var x=TSTAT[st]||TSTAT.none;return '<span class="chip '+x[1]+'">'+x[0]+'</span>'}
+function hrs(v){return Math.round(v*10)/10}
+function wkDates(w){var a=[];for(var i=0;i<7;i++)a.push(iso(wkDay(w,i)));return a}
+function tTotals(entries,w){var n=0,per={},day=[0,0,0,0,0,0,0],ds=wkDates(w);(entries||[]).forEach(function(e){var h=+e.h||0;n+=h;if(!per[e.p])per[e.p]={n:0};per[e.p].n+=h;var i=ds.indexOf(e.date);if(i>=0)day[i]+=h});return {n:n,per:per,day:day}}
+function otList(uid){var t=uid&&S.time[uid];return (t&&t.ot)||[]}
+function otApp(uid,id){var a=uid&&S.approvals[uid];return (a&&a.ot&&a.ot[id])||null}
+function otStatus(uid,o){var a=otApp(uid,o.id);return a?a.status:"pending"}
+var OSTC={pending:["Pending","warn"],approved:["Approved","good"],rejected:["Rejected","bad"]};
+/* Project hours charged: approved normal hours once, approved overtime twice. */
+function used(pid){var n=0,o=0;for(var u in S.approvals){var a=S.approvals[u]||{},w=a.weeks||{};for(var k in w){var x=w[k];if(x.status==="approved"&&x.totals&&x.totals[pid])n+=+x.totals[pid].n||0}
+  var ot=a.ot||{};for(var id in ot){if(ot[id].status==="approved"&&ot[id].p===pid)o+=+ot[id].h||0}}return {n:n,o:o,charged:n+2*o}}
+function myProjects(seatId){return projects().filter(function(pr){return pr.status!=="closed"&&onProject(pr,seatId)})}
+function pname(id){var p=S.projects[id];return p?p.name:"Removed project"}
+function weekNav(){return '<span class="period"><button class="btn sm" data-wk="-1" aria-label="Previous week">‹</button><span style="min-width:150px">'+esc(wkLabel(S.week))+'</span><button class="btn sm" data-wk="1" aria-label="Next week"'+(S.week>=wkStart(new Date())?" disabled":"")+'>›</button></span>'}
+function dayBoxes(tot){var today=iso(new Date());return '<div class="days">'+wkDates(S.week).map(function(d,i){return '<div class="'+(d===today?"today":"")+'"><span class="lbl">'+DAYS[i]+'</span>'+wkDay(S.week,i).getDate()+' '+MON[wkDay(S.week,i).getMonth()]+'<div class="big" style="font-size:18px">'+hrs(tot.day[i])+'h</div></div>'}).join("")+'</div>'}
+function entryTable(entries,editable){
+  if(!entries.length)return '<div class="empty">No time entries for this week yet.</div>';
+  var list=entries.slice().sort(function(a,b){return String(a.date+(a.start||"")).localeCompare(String(b.date+(b.start||"")))});
+  return '<div class="scroll"><table><thead><tr><th>Date</th><th>Project</th><th>Category · task</th><th>Sheet</th><th>Time</th><th class="num">Hours</th>'+(editable?"<th></th>":"")+'</tr></thead><tbody>'+list.map(function(e){
+    return '<tr><td class="mono">'+esc(e.date)+'</td><td>'+esc(pname(e.p))+'</td><td><b>'+esc(e.task)+'</b><span class="t2">'+esc(e.cat)+(e.desc?" · "+esc(e.desc):"")+(e.notes?" · "+esc(e.notes):"")+(e.due?" · due "+esc(e.due):"")+'</span></td><td class="mono">'+esc(e.sheet||"—")+'</td><td class="mono">'+esc(e.start&&e.end?e.start+"–"+e.end:"—")+'</td><td class="num">'+hrs(+e.h||0)+'</td>'+(editable?'<td><button class="btn sm" data-trem="'+esc(e.id)+'">Remove</button></td>':"")+'</tr>'}).join("")+'</tbody></table></div>'}
+function opt(v,cur,label){return '<option value="'+esc(v)+'"'+(v===cur?" selected":"")+'>'+esc(label==null?v:label)+'</option>'}
+
+function viewHours(c){
+  if(!c.seat)return signInBox(c);
+  var uid=uidOfSeat(c.seatId),st=tStatus(uid,S.week),t=tWeek(uid,S.week),a=aWeek(uid,S.week),g=cfg(),own=!c.preview&&c.mine===c.seatId&&!!S.db&&!!uid;
+  var editable=own&&(st==="none"||st==="draft"||st==="returned");
+  var entries=(t&&t.entries)||[],tot=tTotals(entries,S.week),prs=myProjects(c.seatId),ds=wkDates(S.week);
+  var otw=otList(uid).filter(function(o){return ds.indexOf(o.date)>=0&&otStatus(uid,o)==="approved"}).reduce(function(s,o){return s+(+(otApp(uid,o.id).h)||0)},0);
+  var h='<section class="sheet"><h2>Weekly timesheet<span class="sp"></span>'+tChip(st)+weekNav()+'</h2>'+dayBoxes(tot);
+  h+='<div class="tiles" style="border-top:1px solid var(--line)"><div><span class="lbl">Total week</span><div class="big">'+hrs(tot.n)+'h</div></div><div><span class="lbl">Left of '+g.wh+' h week</span><div class="big">'+hrs(Math.max(0,g.wh-tot.n))+'</div></div><div><span class="lbl">Approved overtime</span><div class="big">'+hrs(otw)+'h</div></div><div><span class="lbl">Entries</span><div class="big">'+entries.length+'</div></div></div>';
+  if(a&&(st==="returned"||st==="approved")&&a.note)h+='<div class="pad" style="border-bottom:1px solid var(--line)"><div class="note '+(st==="approved"?"good":"bad")+'" style="margin:0"><b>'+(st==="approved"?"Approved.":"Returned.")+'</b> '+esc(a.note)+'</div></div>';
+  h+=entryTable(entries,editable);
+  if(editable)h+='<div class="actions"><button class="btn pri" data-tsubmit="1"'+(entries.length?"":" disabled")+'>Submit for approval</button>'+(entries.length?"":'<button class="btn" data-tcopy="1">Copy from previous week</button>')+'<span class="hint">Your team leader approves the week. Approved hours are deducted from each project’s hours.</span></div>';
+  else if(own&&st==="submitted")h+='<div class="actions"><span class="hint">Submitted. Your team leader approves it at the end of the week.</span></div>';
+  else if(own&&st==="approved")h+='<div class="actions"><span class="hint">Approved and locked.</span></div>';
+  h+='</section>';
+  if(editable){var f=S.tform;if(!f||ds.indexOf(f.date)<0){var td=iso(new Date());f=S.tform={date:ds.indexOf(td)>=0?td:ds[0],p:"",cat:"",task:"",start:"",end:"",h:"",sheet:"",desc:"",notes:"",due:""}}
+    h+='<section class="sheet" id="tform"><h2>Add time entry</h2>';
+    if(!prs.length)h+='<div class="empty">No projects are assigned to you yet. Entries can be added once the project manager adds you to a project.</div>';
+    else h+='<div class="form"><label class="f"><span class="lbl">Date</span><select id="tf-date">'+ds.map(function(d,i){return opt(d,f.date,DAYS[i]+", "+wkDay(S.week,i).getDate()+" "+MON[wkDay(S.week,i).getMonth()])}).join("")+'</select></label>'
+      +'<label class="f"><span class="lbl">Project *</span><select id="tf-p">'+opt("",f.p,"Select project")+prs.map(function(p){return opt(p.id,f.p,(p.code?p.code+" · ":"")+p.name)}).join("")+'</select></label>'
+      +'<label class="f"><span class="lbl">Task category *</span><select id="tf-cat">'+opt("",f.cat,"Select category")+cats().map(function(x){return opt(x,f.cat)}).join("")+'</select></label>'
+      +'<label class="f"><span class="lbl">Task *</span><input type="text" id="tf-task" maxlength="120" value="'+esc(f.task)+'"></label>'
+      +'<label class="f"><span class="lbl">Start time</span><input type="time" id="tf-start" value="'+esc(f.start)+'"></label>'
+      +'<label class="f"><span class="lbl">End time</span><input type="time" id="tf-end" value="'+esc(f.end)+'"></label>'
+      +'<label class="f"><span class="lbl">Hours *</span><input type="number" id="tf-h" min="0" max="24" step="0.25" placeholder="8" value="'+esc(f.h)+'"></label>'
+      +'<label class="f"><span class="lbl">Sheet name</span><input type="text" id="tf-sheet" maxlength="60" placeholder="S-101" value="'+esc(f.sheet)+'"></label>'
+      +'<label class="f full"><span class="lbl">Task description</span><textarea id="tf-desc" maxlength="400" rows="2">'+esc(f.desc)+'</textarea></label>'
+      +'<label class="f"><span class="lbl">Notes</span><input type="text" id="tf-notes" maxlength="200" value="'+esc(f.notes)+'"></label>'
+      +'<label class="f"><span class="lbl">Due date (optional)</span><input type="date" id="tf-due" value="'+esc(f.due)+'"></label>'
+      +'<div class="full"><button class="btn pri" data-tadd="1">Add entry</button></div></div>';
+    h+='</section>'}
+  /* overtime requests */
+  var ol=otList(uid).slice().sort(function(x,y){return String(y.date).localeCompare(String(x.date))});
+  if(own||ol.length){var o=S.otform||(S.otform={date:"",p:"",h:"",start:"",end:"",why:""});
+    h+='<section class="sheet" id="otform"><h2>Overtime request</h2>';
+    if(own&&prs.length)h+='<div class="form"><p class="full" style="margin:0;color:var(--muted);font-size:13px">Request approval before working overtime. Only approved overtime counts, and it is deducted from the project’s hours at double.</p>'
+      +'<label class="f"><span class="lbl">Overtime date *</span><input type="date" id="of-date" value="'+esc(o.date)+'"></label>'
+      +'<label class="f"><span class="lbl">Project *</span><select id="of-p">'+opt("",o.p,"Select project")+prs.map(function(p){return opt(p.id,o.p,(p.code?p.code+" · ":"")+p.name)}).join("")+'</select></label>'
+      +'<label class="f"><span class="lbl">Requested hours *</span><input type="number" id="of-h" min="0" max="16" step="0.5" placeholder="3.0" value="'+esc(o.h)+'"></label>'
+      +'<label class="f"><span class="lbl">Planned start – end (optional)</span><span style="display:flex;gap:8px"><input type="time" id="of-start" value="'+esc(o.start)+'" aria-label="Planned start"><input type="time" id="of-end" value="'+esc(o.end)+'" aria-label="Planned end"></span></label>'
+      +'<label class="f full"><span class="lbl">Business justification * (at least 10 characters)</span><textarea id="of-why" maxlength="400" rows="2">'+esc(o.why)+'</textarea></label>'
+      +'<div class="full"><button class="btn pri" data-otadd="1">Submit request</button></div></div>';
+    h+=ol.length?'<div class="scroll" style="border-top:1px solid var(--line)"><table><thead><tr><th>Date</th><th>Project</th><th class="num">Requested</th><th class="num">Approved</th><th>Status</th><th>Reason</th><th></th></tr></thead><tbody>'+ol.map(function(x){var s=otStatus(uid,x),ap=otApp(uid,x.id);
+      return '<tr><td class="mono">'+esc(x.date)+'</td><td>'+esc(pname(x.p))+'</td><td class="num">'+hrs(+x.h||0)+'</td><td class="num">'+(ap&&ap.status==="approved"?hrs(+ap.h||0):"—")+'</td><td><span class="chip '+OSTC[s][1]+'">'+OSTC[s][0]+'</span></td><td>'+esc(x.why)+'</td><td>'+(own&&s==="pending"?'<button class="btn sm" data-otcancel="'+esc(x.id)+'">Cancel</button>':"")+'</td></tr>'}).join("")+'</tbody></table></div>':'<div class="empty">No overtime requests yet.</div>';
+    h+='</section>'}
+  /* recent weeks */
+  var wk=[];for(var i=0;i<8;i++){var w=wkShift(wkStart(new Date()),-i);if(tWeek(uid,w))wk.push(w)}
+  if(wk.length)h+='<section class="sheet"><h2>Recent timesheets</h2><div class="scroll"><table><thead><tr><th>Week starting</th><th class="num">Total hours</th><th>Status</th><th>Team leader approval</th><th></th></tr></thead><tbody>'+wk.map(function(w){var s=tStatus(uid,w),x=tTotals(tWeek(uid,w).entries,w);
+    return '<tr class="'+(w===S.week?"sel":"")+'"><td class="mono">'+esc(w)+'</td><td class="num">'+hrs(x.n)+'h</td><td>'+tChip(s==="approved"||s==="returned"?"submitted":s).replace("Awaiting approval","Submitted")+'</td><td>'+(s==="approved"?'<span class="chip good">Approved</span>':s==="returned"?'<span class="chip bad">Returned</span>':'<span class="chip">Pending</span>')+'</td><td><button class="btn sm" data-wkgo="'+esc(w)+'">Open</button></td></tr>'}).join("")+'</tbody></table></div></section>';
+  /* approvals for leaders */
+  if(c.eff==="leader"||c.eff==="management"){
+    var list=c.scope.filter(function(s){return !s.vacant&&s.id!==c.seatId}),can=!c.preview&&S.me.canEdit;
+    h+='<section class="sheet"><h2>Timesheet approvals · '+esc(wkLabel(S.week))+'</h2>';
+    if(!list.length)h+='<div class="empty">Nobody reports into this view yet.</div>';
+    else h+='<div class="scroll"><table><thead><tr><th>Name</th><th>Team</th><th>Status</th><th class="num">Hours</th><th></th></tr></thead><tbody>'+list.map(function(s){var u=uidOfSeat(s.id),ts=tStatus(u,S.week),tw=tWeek(u,S.week),x=tTotals(tw&&tw.entries,S.week);
+      return '<tr class="'+(S.tsel===s.id?"sel":"")+'"><td><b>'+esc(s.name)+'</b><span class="t2">'+esc(s.title)+'</span></td><td>'+esc(s.team)+'</td><td>'+(u?tChip(ts):'<span class="chip">No account</span>')+'</td><td class="num">'+hrs(x.n)+'</td><td>'+(tw?'<button class="btn sm'+(ts==="submitted"?" pri":"")+'" data-topen="'+esc(s.id)+'">'+(ts==="submitted"?"Review":"Open")+'</button>':"")+'</td></tr>'}).join("")+'</tbody></table></div>';
+    h+='</section>';
+    var s=S.tsel&&S.roster[S.tsel];
+    if(s&&inScope(c,s.id)){var u=uidOfSeat(s.id),tw=tWeek(u,S.week),ts=tStatus(u,S.week),aw=aWeek(u,S.week),tt=tTotals(tw&&tw.entries,S.week);
+      h+='<section class="sheet" id="tdetail"><h2>'+esc(s.name)+' · '+esc(wkLabel(S.week))+'<span class="sp"></span>'+tChip(ts)+'<button class="btn sm" data-topen="">Close</button></h2>'+dayBoxes(tt)+entryTable((tw&&tw.entries)||[],false);
+      if(c.preview)h+='<div class="actions"><span class="hint">Approving is switched off in preview.</span></div>';
+      else if(can&&tw&&ts!=="draft")h+='<div class="pad rev" style="border-top:1px solid var(--line)"><label class="lbl" for="tnote">Comment</label><textarea id="tnote" maxlength="400">'+esc(aw&&aw.at>=tw.at?aw.note||"":"")+'</textarea></div><div class="actions"><button class="btn pri" data-tapp="approved">Approve week</button><button class="btn" data-tapp="returned">Return for correction</button><span class="hint">Approving deducts '+hrs(tt.n)+' h from the projects.</span></div>';
+      else h+='<div class="actions"><span class="hint">Not submitted yet.</span></div>';
+      h+='</section>'}
+    var pend=[];list.forEach(function(s){var u=uidOfSeat(s.id);otList(u).forEach(function(o){pend.push({s:s,u:u,o:o,st:otStatus(u,o)})})});
+    pend=pend.filter(function(x){return x.st==="pending"});
+    h+='<section class="sheet"><h2>Overtime approvals</h2>'+(pend.length?'<div class="scroll"><table><thead><tr><th>Name</th><th>Date</th><th>Project</th><th>Reason</th><th class="num">Requested</th><th>Approve hours</th><th></th></tr></thead><tbody>'+pend.map(function(x){
+      return '<tr><td><b>'+esc(x.s.name)+'</b></td><td class="mono">'+esc(x.o.date)+(x.o.start&&x.o.end?'<span class="t2">'+esc(x.o.start+"–"+x.o.end)+'</span>':"")+'</td><td>'+esc(pname(x.o.p))+'</td><td>'+esc(x.o.why)+'</td><td class="num">'+hrs(+x.o.h||0)+'</td><td><input type="number" class="th" style="margin:0" min="0" max="16" step="0.5" id="oa-'+esc(x.o.id)+'" value="'+esc(x.o.h)+'" aria-label="Hours to approve"'+(can?"":" disabled")+'></td><td>'+(can?'<button class="btn sm pri" data-otapp="approved" data-seat="'+esc(x.s.id)+'" data-oid="'+esc(x.o.id)+'">Approve</button> <button class="btn sm" data-otapp="rejected" data-seat="'+esc(x.s.id)+'" data-oid="'+esc(x.o.id)+'">Reject</button>':"")+'</td></tr>'}).join("")+'</tbody></table></div>':'<div class="empty">No overtime requests are waiting.</div>')+'</section>'}
+  return h}
+
+function collectT(){var f=S.tform;if(!f||!$("#tf-p"))return;f.date=$("#tf-date").value;f.p=$("#tf-p").value;f.cat=$("#tf-cat").value;f.task=$("#tf-task").value;f.start=$("#tf-start").value;f.end=$("#tf-end").value;f.h=$("#tf-h").value;f.sheet=$("#tf-sheet").value;f.desc=$("#tf-desc").value;f.notes=$("#tf-notes").value;f.due=$("#tf-due").value}
+function collectOT(){var o=S.otform;if(!o||!$("#of-p"))return;o.date=$("#of-date").value;o.p=$("#of-p").value;o.h=$("#of-h").value;o.start=$("#of-start").value;o.end=$("#of-end").value;o.why=$("#of-why").value}
+function mins(t){var a=String(t).split(":");return (+a[0])*60+(+a[1]||0)}
+function newId(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
+function myTimeDoc(){var c=ctx(),uid=S.me.id;if(c.preview||!uid||!c.mine||c.mine!==c.seatId||!S.db)return null;var d=clone(S.time[uid]);d.seat=c.mine;d.weeks=d.weeks||{};d.ot=d.ot||[];return d}
+function putWeek(mut,msg){var d=myTimeDoc();if(!d)return;var st=tStatus(S.me.id,S.week);if(st==="submitted"||st==="approved"){toast("This week is locked.");return}
+  var w=d.weeks[S.week]||{entries:[]};w.entries=w.entries||[];w.status="draft";if(mut(w)===false)return;w.at=new Date().toISOString();d.weeks[S.week]=w;
+  write(function(){return S.db.doc("time/"+S.me.id).set(d)},msg)}
+function addEntry(){collectT();var f=S.tform;if(!f)return;var h=+f.h;
+  if(!f.p||!f.cat||!String(f.task).trim()){toast("Choose a project and category, and name the task.");return}
+  if(!(h>0)||h>24){toast("Enter the hours worked, between 0 and 24.");return}
+  putWeek(function(w){w.entries.push({id:newId(),date:f.date,p:f.p,cat:f.cat,task:f.task.trim().slice(0,120),start:f.start,end:f.end,h:h,sheet:f.sheet.trim().slice(0,60),desc:f.desc.trim().slice(0,400),notes:f.notes.trim().slice(0,200),due:f.due})},"Entry added.");
+  S.tform={date:f.date,p:f.p,cat:f.cat,task:"",start:"",end:"",h:"",sheet:"",desc:"",notes:"",due:""}}
+function addOT(){collectOT();var o=S.otform,d=myTimeDoc();if(!o||!d)return;var h=+o.h;
+  if(!o.date||!o.p||!(h>0)||h>16){toast("Enter the overtime date, project and hours.");return}
+  if(String(o.why).trim().length<10){toast("Explain why the overtime is needed, in at least 10 characters.");return}
+  d.ot.push({id:newId(),date:o.date,p:o.p,h:h,start:o.start,end:o.end,why:o.why.trim().slice(0,400),at:new Date().toISOString()});S.otform=null;
+  write(function(){return S.db.doc("time/"+S.me.id).set(d)},"Overtime request sent to your team leader.")}
+function approveTime(seatId,status,note){var c=ctx(),uid=uidOfSeat(seatId),tw=tWeek(uid,S.week);if(c.preview||!S.me.canEdit||!uid||!tw||!inScope(c,seatId))return;
+  var d=clone(S.approvals[uid]);d.seat=seatId;d.weeks=d.weeks||{};
+  d.weeks[S.week]={status:status,note:String(note||"").slice(0,400),by:S.me.id,at:new Date().toISOString(),totals:tTotals(tw.entries,S.week).per};
+  write(function(){return S.db.doc("approvals/"+uid).set(d)},status==="approved"?"Week approved and deducted from the projects.":"Week returned.")}
+function approveOT(seatId,oid,status){var c=ctx(),uid=uidOfSeat(seatId);if(c.preview||!S.me.canEdit||!uid||!inScope(c,seatId))return;
+  var o=otList(uid).filter(function(x){return x.id===oid})[0];if(!o)return;var inp=$("#oa-"+oid),h=Math.max(0,Math.min(16,+(inp?inp.value:o.h)||0));
+  if(status==="approved"&&!(h>0)){toast("Enter the hours to approve.");return}
+  var d=clone(S.approvals[uid]);d.seat=seatId;d.weeks=d.weeks||{};d.ot=d.ot||{};
+  d.ot[oid]={status:status,h:status==="approved"?h:0,p:o.p,date:o.date,by:S.me.id,at:new Date().toISOString()};
+  write(function(){return S.db.doc("approvals/"+uid).set(d)},status==="approved"?"Overtime approved: "+hrs(h)+" h, charged to the project at double.":"Overtime rejected.")}
+function timeClick(t,d){
+  if(d.tadd){addEntry();return true}
+  if(d.trem){var id=d.trem;putWeek(function(w){w.entries=w.entries.filter(function(e){return e.id!==id})},"Entry removed.");return true}
+  if(d.tsubmit){var dd=myTimeDoc();if(!dd||!dd.weeks[S.week]||!(dd.weeks[S.week].entries||[]).length)return true;dd.weeks[S.week].status="submitted";dd.weeks[S.week].at=new Date().toISOString();
+    write(function(){return S.db.doc("time/"+S.me.id).set(dd)},"Week submitted for approval.");return true}
+  if(d.tcopy){var prev=tWeek(S.me.id,wkShift(S.week,-1));if(!prev||!(prev.entries||[]).length){toast("The previous week has no entries to copy.");return true}
+    putWeek(function(w){w.entries=prev.entries.map(function(e){var x=clone(e),a=e.date.split("-");x.id=newId();x.date=iso(new Date(+a[0],+a[1]-1,+a[2]+7));x.due="";return x})},"Copied from the previous week.");return true}
+  if(d.wkgo){S.week=d.wkgo;S.tform=null;render();window.scrollTo(0,0);return true}
+  if(d.otadd){addOT();return true}
+  if(d.otcancel){var oc=d.otcancel,d2=myTimeDoc();if(!d2)return true;d2.ot=d2.ot.filter(function(x){return x.id!==oc});write(function(){return S.db.doc("time/"+S.me.id).set(d2)},"Request cancelled.");return true}
+  if(d.otapp){approveOT(d.seat,d.oid,d.otapp);return true}
+  return false}
+function timeInput(t){
+  if(t.closest&&t.closest("#tform")){collectT();if((t.id==="tf-start"||t.id==="tf-end")&&S.tform.start&&S.tform.end){var m=mins(S.tform.end)-mins(S.tform.start);if(m>0){S.tform.h=String(Math.round(m/15)/4);$("#tf-h").value=S.tform.h}}return true}
+  if(t.closest&&t.closest("#otform")){collectOT();return true}
+  return false}
+
+/* ----- projects ----- */
+function teamNames(){var t=[];seats().forEach(function(s){if(t.indexOf(s.team)<0&&s.team!=="Executive")t.push(s.team)});return t}
+function cat(s){return s.team==="R&D"?"R&D":s.role==="leader"?"Team leaders":s.role==="management"?"Management":s.grade==="G8"?"Seniors":"Juniors and mid-level"}
+var CATS=["Team leaders","Seniors","Juniors and mid-level","R&D"];
+function canManage(c,pr){return !c.preview&&!!S.db&&!!S.me.canProj}
+function budgetCells(pr){var u=used(pr.id),b=+pr.hours||0,left=b-u.charged,pct=b?u.charged/b*100:0,cls=pct>=100?"bad":pct>=80?"warn":"good";
+  return {u:u,left:left,meter:'<div class="meter"><i><b class="'+cls+'" style="width:'+Math.min(100,Math.round(pct))+'%"></b></i><span>'+hrs(left)+' h</span></div>'}}
+function delivStats(pr){var d=pr.deliverables||[],done=d.filter(function(x){return x.status==="Issued"}).length,next=d.filter(function(x){return x.status!=="Issued"&&x.due}).map(function(x){return x.due}).sort()[0],cc=d.filter(function(x){return x.code==="C"}).length;return {n:d.length,done:done,next:next,c:cc}}
+
+function viewProjects(c){
+  if(S.pedit)return projForm(c);
+  var wide=c.eff&&c.eff!=="user";
+  var list=projects().filter(function(pr){return c.eff==="management"||(c.seatId&&onProject(pr,c.seatId))||(c.eff==="leader"&&c.seat&&(pr.depts||[]).indexOf(c.seat.team)>=0)});
+  var h='<section class="sheet"><h2>Projects<span class="sp"></span>'+(canManage(c,null)?'<button class="btn sm pri" data-pnew="1">New project</button>':"")+'</h2>';
+  if(!list.length)h+='<div class="empty">'+(canManage(c,null)?"No projects yet. Create the first one to assign the team, hours and deliverables.":"You are not assigned to a project yet.")+'</div>';
+  else h+='<div class="scroll"><table><thead><tr><th>Project</th><th>Project manager</th><th>Deliverables</th><th>Next due</th>'+(wide?'<th class="num">Budget</th><th class="num">Charged</th><th>Hours left</th>':"")+'<th></th></tr></thead><tbody>'+list.map(function(pr){var ds=delivStats(pr),pm=S.roster[pr.pm],b=budgetCells(pr);
+    return '<tr class="'+(S.psel===pr.id?"sel":"")+(pr.status==="closed"?" vac":"")+'"><td><b>'+esc(pr.name)+'</b><span class="t2"><span class="mono">'+esc(pr.code||"")+'</span> '+esc((pr.depts||[]).join(", "))+(pr.status==="closed"?" · closed":"")+'</span></td><td>'+esc(pm?pm.name:"—")+'</td><td>'+ds.done+' / '+ds.n+(ds.c?' <span class="chip bad">'+ds.c+' C</span>':"")+'</td><td class="mono">'+esc(ds.next||"—")+'</td>'
+      +(wide?'<td class="num">'+hrs(+pr.hours||0)+'</td><td class="num">'+hrs(b.u.charged)+'</td><td>'+b.meter+'</td>':"")+'<td><button class="btn sm" data-popen="'+esc(pr.id)+'">Open</button></td></tr>'}).join("")+'</tbody></table></div>';
+  h+='</section>';
+  var pr=S.psel&&S.projects[S.psel];if(pr)h+=projDetail(c,pr,wide);
+  if(c.eff==="management"){var g=cfg(),ro=canManage(c,null)?"":" disabled";
+    h+='<section class="sheet"><h2>Rules</h2><div class="form"><label class="f"><span class="lbl">Points off per C-coded drawing</span><input type="number" min="0" step="0.5" id="cf-c" value="'+g.c+'"'+ro+'></label><label class="f"><span class="lbl">Points off per BIM issue</span><input type="number" min="0" step="0.5" id="cf-b" value="'+g.b+'"'+ro+'></label><label class="f"><span class="lbl">Standard working week (hours)</span><input type="number" min="1" step="1" id="cf-w" value="'+g.wh+'"'+ro+'></label><label class="f full"><span class="lbl">Timesheet task categories (comma separated)</span><input type="text" id="cf-cat" maxlength="600" value="'+esc(cats().join(", "))+'"'+ro+'></label><div style="align-self:end">'+(ro?"":'<button class="btn" data-csave="1">Save rules</button>')+'</div>'
+     +'<p class="full" style="margin:0;color:var(--muted);font-size:13px">Points come off the monthly target attainment. A C-coded drawing counts against the department’s team leader and every member of that department on the project. A BIM issue counts against everyone on the project, the project manager and the COO.</p></div></section>'}
+  return h}
+
+function projDetail(c,pr,wide){
+  var b=budgetCells(pr),ds=delivStats(pr),pm=S.roster[pr.pm],uid=uidOfSeat(c.seatId),mine=0;
+  if(uid){var w=(S.approvals[uid]&&S.approvals[uid].weeks)||{};for(var k in w){if(w[k].status==="approved"&&w[k].totals&&w[k].totals[pr.id])mine+=(+w[k].totals[pr.id].n||0)}}
+  var h='<section class="sheet" id="pdetail"><h2><span class="mono">'+esc(pr.code||"")+'</span> '+esc(pr.name)+'<span class="sp"></span>'+(canManage(c,pr)?'<button class="btn sm" data-pedit="'+esc(pr.id)+'">Edit project</button>':"")+'<button class="btn sm" data-popen="">Close</button></h2>';
+  h+=ptabs(pr);
+  if(S.ptab==="deliv")return h+delivTab(c,pr)+'</section>';
+  if(S.ptab==="hours")return h+hoursTab(c,pr)+'</section>';
+  h+=wide?'<div class="tiles"><div><span class="lbl">Project hours</span><div class="big">'+hrs(+pr.hours||0)+'</div></div><div><span class="lbl">Normal logged</span><div class="big">'+hrs(b.u.n)+'</div></div><div><span class="lbl">Overtime × 2</span><div class="big">'+hrs(b.u.o)+' → '+hrs(b.u.o*2)+'</div></div><div><span class="lbl">Hours left</span><div class="big" style="color:var(--'+(b.left<0?"bad":"ink")+')">'+hrs(b.left)+'</div></div></div>'
+    :'<div class="tiles"><div><span class="lbl">Deliverables issued</span><div class="big">'+ds.done+' / '+ds.n+'</div></div><div><span class="lbl">My approved hours</span><div class="big">'+hrs(mine)+'</div></div><div><span class="lbl">Start</span><div class="big" style="font-size:16px">'+esc(pr.start||"—")+'</div></div><div><span class="lbl">Finish</span><div class="big" style="font-size:16px">'+esc(pr.end||"—")+'</div></div></div>';
+  h+='<div class="form"><div><span class="lbl">Project manager</span>'+esc(pm?pm.name:"—")+'</div><div><span class="lbl">Departments</span>'+esc((pr.depts||[]).join(", ")||"—")+'</div><div><span class="lbl">Time</span><span class="mono">'+esc(pr.start||"—")+' → '+esc(pr.end||"—")+'</span></div><div><span class="lbl">Status</span>'+esc(pr.status==="closed"?"Closed":"Active")+'</div><div><span class="lbl">Client</span>'+esc(pr.client||"—")+'</div><div><span class="lbl">Project number · duration</span><span class="mono">'+esc(pr.number||"—")+' · '+esc(pr.days===""||pr.days==null?"—":pr.days+" days")+'</span></div><div class="full"><span class="lbl">Scope</span>'+esc(pr.scope||"—")+'</div>';
+  CATS.forEach(function(ct){var m=(pr.members||[]).map(function(id){return S.roster[id]}).filter(function(s){return s&&cat(s)===ct});if(!m.length)return;
+    h+='<div class="full"><span class="lbl">'+ct+'</span><div class="chips">'+m.map(function(s){return '<span class="chip">'+esc(s.name)+'</span>'}).join("")+'</div></div>'});
+  h+='</div><div class="scroll"><table><thead><tr><th>Deliverable</th><th>Department</th><th>Due</th><th>Status</th><th>Review code</th></tr></thead><tbody>'+((pr.deliverables||[]).length?(pr.deliverables||[]).map(function(d){var late=d.status!=="Issued"&&d.due&&d.due<iso(new Date());
+    return '<tr><td>'+esc(d.name)+'</td><td>'+esc(d.dept||"")+'</td><td class="mono"'+(late?' style="color:var(--bad)"':"")+'>'+esc(d.due||"—")+(late?" · late":"")+'</td><td>'+esc(d.status||"Planned")+'</td><td>'+(d.code?'<span class="chip '+(d.code==="C"?"bad":d.code==="A"?"good":"")+'">'+esc(d.code)+'</span> <span class="t2 mono" style="display:inline">'+esc(d.codeDate||"")+'</span>':"—")+'</td></tr>'}).join(""):'<tr><td colspan="5" style="color:var(--muted)">No deliverables listed yet.</td></tr>')+'</tbody></table></div>';
+  if((pr.issues||[]).length)h+='<div class="scroll" style="border-top:1px solid var(--line)"><table><thead><tr><th>BIM issue</th><th>Date</th></tr></thead><tbody>'+pr.issues.map(function(i){return '<tr><td><span class="chip bad">BIM</span> '+esc(i.note||"")+'</td><td class="mono">'+esc(i.date||"")+'</td></tr>'}).join("")+'</tbody></table></div>';
+  return h+'</section>'}
+
+function projForm(c){
+  var p=S.pedit,tn=teamNames(),inpost=seats().filter(function(s){return !s.vacant});
+  function sel(v,opts){return opts.map(function(o){return '<option'+(o===(v||"")?" selected":"")+'>'+esc(o)+'</option>'}).join("")}
+  var h='<section class="sheet" id="pform"><h2>'+(p._new?"New project":"Edit project")+'</h2><div class="form">'
+   +'<label class="f"><span class="lbl">Project name</span><input type="text" id="pf-name" maxlength="120" value="'+esc(p.name||"")+'"></label>'
+   +'<label class="f"><span class="lbl">Project code</span><input type="text" id="pf-code" maxlength="30" value="'+esc(p.code||"")+'"></label>'
+   +'<label class="f"><span class="lbl">Project number</span><input type="text" id="pf-number" maxlength="30" placeholder="2027-001" value="'+esc(p.number||"")+'"></label>'
+   +'<label class="f"><span class="lbl">Client</span><input type="text" id="pf-client" maxlength="120" value="'+esc(p.client||"")+'"></label>'
+   +'<label class="f"><span class="lbl">Project duration (days)</span><input type="number" min="0" step="1" id="pf-days" value="'+esc(p.days==null?"":p.days)+'"></label>'
+   +'<label class="f full"><span class="lbl">Project scope</span><textarea id="pf-scope" maxlength="1500" rows="3">'+esc(p.scope||"")+'</textarea></label>'
+   +'<div class="full"><span class="lbl">Departments</span><div class="cks">'+tn.map(function(t){return '<label class="ck"><input type="checkbox" data-pd="'+esc(t)+'"'+((p.depts||[]).indexOf(t)>=0?" checked":"")+'>'+esc(t)+'</label>'}).join("")+'</div></div>'
+   +'<label class="f"><span class="lbl">Total hours of project</span><input type="number" min="0" step="1" id="pf-hours" value="'+esc(p.hours==null?"":p.hours)+'"></label>'
+   +'<label class="f"><span class="lbl">Project manager</span><select id="pf-pm"><option value="">Choose…</option>'+inpost.map(function(s){return '<option value="'+esc(s.id)+'"'+(p.pm===s.id?" selected":"")+'>'+esc(s.name)+' — '+esc(s.title)+'</option>'}).join("")+'</select></label>'
+   +'<label class="f"><span class="lbl">Start date</span><input type="date" id="pf-start" value="'+esc(p.start||"")+'"></label>'
+   +'<label class="f"><span class="lbl">Finish date</span><input type="date" id="pf-end" value="'+esc(p.end||"")+'"></label>';
+  CATS.forEach(function(ct){var m=inpost.filter(function(s){return cat(s)===ct});if(!m.length)return;
+    h+='<div class="full"><span class="lbl">'+ct+'</span><div class="cks">'+m.map(function(s){return '<label class="ck"><input type="checkbox" data-pm="'+esc(s.id)+'"'+((p.members||[]).indexOf(s.id)>=0?" checked":"")+'>'+esc(s.name)+(ct==="R&D"?"":' <span class="t2" style="display:inline">'+esc(s.team)+'</span>')+'</label>'}).join("")+'</div></div>'});
+  h+='<label class="f"><span class="lbl">Status</span><select id="pf-status"><option value="active"'+(p.status!=="closed"?" selected":"")+'>Active</option><option value="closed"'+(p.status==="closed"?" selected":"")+'>Closed</option></select></label></div>';
+  h+='<h2 style="font:600 13px var(--cond);letter-spacing:.08em;text-transform:uppercase;margin:0;padding:10px 16px;border-block:1px solid var(--line);color:var(--muted)">Deliverables and drawings</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Department</th><th>Due date</th><th>Status</th><th>Review code</th><th>Code date</th><th></th></tr></thead><tbody>'
+   +(p.deliverables||[]).map(function(d,i){return '<tr><td><input class="rowin" type="text" maxlength="140" data-di="'+i+'" data-df="name" value="'+esc(d.name||"")+'" aria-label="Deliverable name"></td><td><select data-di="'+i+'" data-df="dept" aria-label="Department">'+sel(d.dept,[""].concat(tn))+'</select></td><td><input type="date" data-di="'+i+'" data-df="due" value="'+esc(d.due||"")+'" aria-label="Due date"></td><td><select data-di="'+i+'" data-df="status" aria-label="Status">'+sel(d.status||"Planned",["Planned","In progress","Issued"])+'</select></td><td><select data-di="'+i+'" data-df="code" aria-label="Review code">'+sel(d.code,["","A","B","C","D"])+'</select></td><td><input type="date" data-di="'+i+'" data-df="codeDate" value="'+esc(d.codeDate||"")+'" aria-label="Code date"></td><td><button class="btn sm" data-prem="deliverables" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
+   +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="deliverables">Add deliverable</button> <span class="hint" style="color:var(--muted);font-size:13px">A drawing coded C takes points off the department’s team leader and team for the month of the code date.</span></div>';
+  h+='<h2 style="font:600 13px var(--cond);letter-spacing:.08em;text-transform:uppercase;margin:0;padding:10px 16px;border-block:1px solid var(--line);color:var(--muted)">BIM issues</h2><div class="scroll"><table><thead><tr><th>Date</th><th>What happened</th><th></th></tr></thead><tbody>'
+   +(p.issues||[]).map(function(x,i){return '<tr><td><input type="date" data-ii="'+i+'" data-if="date" value="'+esc(x.date||"")+'" aria-label="Issue date"></td><td><input class="rowin" type="text" maxlength="240" data-ii="'+i+'" data-if="note" value="'+esc(x.note||"")+'" aria-label="Issue description"></td><td><button class="btn sm" data-prem="issues" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
+   +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="issues">Add BIM issue</button> <span class="hint" style="color:var(--muted);font-size:13px">A BIM issue takes points off everyone on the project, the project manager and the COO.</span></div>';
+  return h+'<div class="actions"><button class="btn pri" data-psave="1">Save project</button><button class="btn" data-pcancel="1">Cancel</button></div></section>'}
+
+function collectForm(){var p=S.pedit,f=$("#pform");if(!p||!f)return;
+  p.name=$("#pf-name").value.trim();p.number=$("#pf-number").value.trim();p.client=$("#pf-client").value.trim();p.days=$("#pf-days").value===""?"":Math.max(0,+$("#pf-days").value||0);p.code=$("#pf-code").value.trim();p.scope=$("#pf-scope").value.trim();
+  p.hours=$("#pf-hours").value===""?0:Math.max(0,+$("#pf-hours").value||0);p.pm=$("#pf-pm").value;p.start=$("#pf-start").value;p.end=$("#pf-end").value;p.status=$("#pf-status").value;
+  p.depts=[];f.querySelectorAll("[data-pd]").forEach(function(x){if(x.checked)p.depts.push(x.dataset.pd)});
+  p.members=[];f.querySelectorAll("[data-pm]").forEach(function(x){if(x.checked)p.members.push(x.dataset.pm)});
+  f.querySelectorAll("[data-di]").forEach(function(x){var d=(p.deliverables||[])[+x.dataset.di];if(d)d[x.dataset.df]=x.value});
+  f.querySelectorAll("[data-ii]").forEach(function(x){var d=(p.issues||[])[+x.dataset.ii];if(d)d[x.dataset.if]=x.value})}
+function saveProject(){var c=ctx();collectForm();var p=S.pedit;if(!p)return;
+  if(!p.name){toast("Give the project a name.");return}
+  if(!canManage(c,p._new?null:S.projects[p.id])&&!canManage(c,p)){toast("Only management or the project manager can save this project.");return}
+  var today=iso(new Date());
+  var doc={id:p.id,name:p.name,code:p.code||"",number:p.number||"",client:p.client||"",days:p.days===""||p.days==null?"":+p.days,scope:p.scope||"",depts:p.depts||[],hours:+p.hours||0,pm:p.pm||"",start:p.start||"",end:p.end||"",status:p.status==="closed"?"closed":"active",members:p.members||[],
+    deliverables:(p.deliverables||[]).filter(function(d){return String(d.name||"").trim()}).map(function(d){return {name:d.name.trim(),dept:d.dept||"",due:d.due||"",status:d.status||"Planned",issued:d.status==="Issued"?(d.issued||today):"",rev:d.rev||"",code:d.code||"",codeDate:d.code?(d.codeDate||today):""}}),
+    issues:(p.issues||[]).filter(function(x){return String(x.note||"").trim()}).map(function(x){return {date:x.date||today,note:x.note.trim()}}),
+    updatedBy:S.me.id,updatedAt:new Date().toISOString()};
+  S.pedit=null;S.psel=doc.id;
+  write(function(){return S.db.doc("projects/"+doc.id).set(doc)},"Project saved.")}
+
+function projClick(t,d){
+  if(delivClick(t,d))return true;
+  if(d.wk){var w=wkShift(S.week,+d.wk);if(w<=wkStart(new Date())){S.week=w;S.tform=null;render()}return true}
+  if(timeClick(t,d))return true;
+  if(d.topen!==undefined){S.tsel=d.topen||null;render();var e=$("#tdetail");if(e)e.scrollIntoView({block:"start"});return true}
+  if(d.tapp){var n=$("#tnote")?$("#tnote").value:"";if(d.tapp==="returned"&&!n.trim()){toast("Add a comment so the engineer knows what to correct.");return true}approveTime(S.tsel,d.tapp,n);return true}
+  if(d.popen!==undefined){S.psel=d.popen||null;S.dedit=null;render();var e2=$("#pdetail");if(e2)e2.scrollIntoView({block:"start"});return true}
+  if(d.pnew){S.pedit={_new:true,id:"p"+Date.now().toString(36),name:"",code:"",scope:"",depts:[],hours:"",pm:"",start:"",end:"",status:"active",members:[],deliverables:[],issues:[]};render();return true}
+  if(d.pedit){var pr=S.projects[d.pedit];if(pr){S.pedit=clone(pr);S.pedit.deliverables=S.pedit.deliverables||[];S.pedit.issues=S.pedit.issues||[];render()}return true}
+  if(d.padd){collectForm();S.pedit[d.padd].push(d.padd==="issues"?{date:iso(new Date()),note:""}:{name:"",dept:"",due:"",status:"Planned",code:"",codeDate:""});render();return true}
+  if(d.prem){collectForm();S.pedit[d.prem].splice(+d.idx,1);render();return true}
+  if(d.psave){saveProject();return true}
+  if(d.pcancel){S.pedit=null;render();return true}
+  if(d.csave){var cc=Math.max(0,+$("#cf-c").value||0),bb=Math.max(0,+$("#cf-b").value||0),ww=Math.max(1,+$("#cf-w").value||40);
+    var ct=$("#cf-cat").value.split(",").map(function(x){return x.trim()}).filter(Boolean).slice(0,30);
+    write(function(){return S.db.doc("config/main").set({cPenalty:cc,bimPenalty:bb,weekHours:ww,categories:ct})},"Rules saved.");return true}
+  return false}
+function projInput(t){
+  if(timeInput(t))return true;
+  if(t.closest&&t.closest("#pform")){collectForm();return true}
+  return false}
+
+
+/* ----- project tabs: deliverables and code tracker, hours breakdown ----- */
+var CODES=["A","B","C","D"];
+function ptabs(pr){var cur=S.ptab||"overview";return '<nav class="tabs" style="margin:0;padding:0 8px" aria-label="Project sections">'+[["overview","Overview"],["deliv","Deliverables and code tracker"],["hours","Hours breakdown"]].map(function(x){return '<a href="#projects" data-ptab="'+x[0]+'"'+(x[0]===cur?' aria-current="page"':"")+'>'+x[1]+'</a>'}).join("")+'</nav>'}
+/* Who a C code on this deliverable counts against: the department's team leader and that department's members on the project. */
+function hitBy(pr,d){return seats().filter(function(s){return !s.vacant&&s.team===d.dept&&((pr.members||[]).indexOf(s.id)>=0||s.role==="leader")})}
+/* Figures the KPI cards can use: first-time-right = reviewed drawings coded A or B; on time = issued on or before the due date. */
+function delivKpi(team,period,onlyProject){var r={coded:0,ok:0,c:0,issued:0,ontime:0};
+  projects().forEach(function(pr){if(onlyProject&&pr.id!==onlyProject)return;(pr.deliverables||[]).forEach(function(d){if(team&&d.dept!==team)return;
+    if(d.code&&(!period||String(d.codeDate||"").slice(0,7)===period)){r.coded++;if(d.code==="A"||d.code==="B")r.ok++;if(d.code==="C")r.c++}
+    if(d.status==="Issued"&&d.issued&&(!period||String(d.issued).slice(0,7)===period)){r.issued++;if(!d.due||d.issued<=d.due)r.ontime++}})});
+  r.ftr=r.coded?Math.round(r.ok/r.coded*100):null;r.ot=r.issued?Math.round(r.ontime/r.issued*100):null;return r}
+function kpiHint(seat,k){var n=String(k.name||"").toLowerCase(),s;
+  if(n.indexOf("first-time-right")>=0){s=delivKpi(seat.team,S.period);if(s.coded)return '<p><b>From project deliverables:</b> '+s.ftr+'% first-time-right ('+s.ok+' of '+s.coded+' drawings reviewed in '+esc(plabel(S.period))+' coded A or B'+(s.c?", "+s.c+" coded C":"")+').</p>'}
+  if(n.indexOf("on time")>=0){s=delivKpi(seat.team,S.period);if(s.issued)return '<p><b>From project deliverables:</b> '+s.ot+'% on time ('+s.ontime+' of '+s.issued+' deliverables issued in '+esc(plabel(S.period))+' met their due date).</p>'}
+  return ""}
+function codeChip(d){return d.code?'<span class="chip '+(d.code==="C"||d.code==="D"?"bad":d.code==="A"?"good":"warn")+'">'+esc(d.code)+'</span>':'<span class="chip">Not reviewed</span>'}
+function delivTab(c,pr){
+  var ds=pr.deliverables||[],can=canManage(c,pr),today=iso(new Date()),g=cfg(),tn=teamNames();
+  var late=ds.filter(function(d){return d.status!=="Issued"&&d.due&&d.due<today}).length,issued=ds.filter(function(d){return d.status==="Issued"}).length;
+  var h='<div class="tiles"><div><span class="lbl">Deliverables</span><div class="big">'+ds.length+'</div></div><div><span class="lbl">Issued</span><div class="big">'+issued+' / '+ds.length+'</div></div><div><span class="lbl">Late</span><div class="big" style="color:var(--'+(late?"bad":"ink")+')">'+late+'</div></div><div><span class="lbl">Review codes</span><div class="chips">'
+    +CODES.map(function(x){var n=ds.filter(function(d){return d.code===x}).length;return '<span class="chip '+(n&&(x==="C"||x==="D")?"bad":"")+'">'+x+' · '+n+'</span>'}).join("")+'<span class="chip">None · '+ds.filter(function(d){return !d.code}).length+'</span></div></div></div>';
+  function sel(v,opts){return opts.map(function(o){return '<option'+(o===(v||"")?" selected":"")+'>'+esc(o)+'</option>'}).join("")}
+  h+='<div class="scroll"><table><thead><tr><th>Deliverable / drawing</th><th>Department</th><th>Due</th><th>Issued</th><th>Status</th><th>Code</th><th>KPI effect</th><th></th></tr></thead><tbody>';
+  if(!ds.length)h+='<tr><td colspan="8" style="color:var(--muted)">No deliverables yet.'+(can?" Add the first one below.":"")+'</td></tr>';
+  ds.forEach(function(d,i){
+    if(S.dedit===i&&can){h+='<tr class="sel"><td colspan="8"><div class="form" style="padding:6px 0">'
+      +'<label class="f"><span class="lbl">Deliverable / drawing</span><input type="text" id="de-name" maxlength="140" value="'+esc(d.name||"")+'"></label>'
+      +'<label class="f"><span class="lbl">Department</span><select id="de-dept">'+sel(d.dept,[""].concat(tn))+'</select></label>'
+      +'<label class="f"><span class="lbl">Due date</span><input type="date" id="de-due" value="'+esc(d.due||"")+'"></label>'
+      +'<label class="f"><span class="lbl">Status</span><select id="de-status">'+sel(d.status||"Planned",["Planned","In progress","Issued"])+'</select></label>'
+      +'<label class="f"><span class="lbl">Issued date</span><input type="date" id="de-issued" value="'+esc(d.issued||"")+'"></label>'
+      +'<label class="f"><span class="lbl">Revision</span><input type="text" id="de-rev" maxlength="10" placeholder="R00" value="'+esc(d.rev||"")+'"></label>'
+      +'<label class="f"><span class="lbl">Review code</span><select id="de-code">'+sel(d.code,[""].concat(CODES))+'</select></label>'
+      +'<label class="f"><span class="lbl">Code date</span><input type="date" id="de-codeDate" value="'+esc(d.codeDate||"")+'"></label>'
+      +'<div class="full"><button class="btn pri" data-dsave="'+i+'">Save</button> <button class="btn" data-dedit="">Cancel</button> <button class="btn" data-drem="'+i+'">Remove</button> <span style="color:var(--muted);font-size:13px">Code C takes '+g.c+' points off the department’s team leader and team for the month of the code date.</span></div></div></td></tr>';return}
+    var lateRow=d.status!=="Issued"&&d.due&&d.due<today,missed=d.status==="Issued"&&d.due&&d.issued&&d.issued>d.due,hit=d.code==="C"?hitBy(pr,d):[];
+    h+='<tr><td><b>'+esc(d.name)+'</b>'+(d.rev?'<span class="t2 mono">'+esc(d.rev)+'</span>':"")+'</td><td>'+esc(d.dept||"—")+'</td><td class="mono"'+(lateRow?' style="color:var(--bad)"':"")+'>'+esc(d.due||"—")+(lateRow?" · late":"")+'</td><td class="mono"'+(missed?' style="color:var(--bad)"':"")+'>'+esc(d.issued||"—")+(missed?" · after due":"")+'</td><td>'+esc(d.status||"Planned")+'</td><td>'+codeChip(d)+(d.codeDate?'<span class="t2 mono">'+esc(d.codeDate)+'</span>':"")+'</td>'
+      +'<td>'+(hit.length?'<span style="color:var(--bad)">−'+g.c+' pts each</span><span class="t2">'+esc(hit.map(function(s){return s.name}).join(", "))+' · '+esc(plabel(String(d.codeDate).slice(0,7)))+'</span>':d.code==="C"?'<span class="t2">No one in '+esc(d.dept||"this department")+' is on the project</span>':"—")+'</td><td>'+(can?'<button class="btn sm" data-dedit="'+i+'">Update</button>':"")+'</td></tr>'});
+  h+='</tbody></table></div>';
+  if(can&&S.dedit==null)h+='<div class="actions"><button class="btn pri" data-dadd="1">Add deliverable</button><span class="hint">Record each drawing’s due date, issue date and the reviewer’s code here.</span></div>';
+  var depts=[];ds.forEach(function(d){if(d.dept&&depts.indexOf(d.dept)<0)depts.push(d.dept)});
+  if(depts.length)h+='<h2 style="font:600 13px var(--cond);letter-spacing:.08em;text-transform:uppercase;margin:0;padding:10px 16px;border-block:1px solid var(--line);color:var(--muted)">Link to KPIs · this project, all dates</h2><div class="scroll"><table><thead><tr><th>Department</th><th class="num">Reviewed</th><th>First-time-right (A or B)</th><th class="num">Issued</th><th>Issued on time</th><th class="num">C codes</th><th class="num">Points off per person</th></tr></thead><tbody>'+depts.map(function(t){var s=delivKpi(t,null,pr.id);
+    return '<tr><td><b>'+esc(t)+'</b></td><td class="num">'+s.coded+'</td><td>'+meter(s.ftr)+'</td><td class="num">'+s.issued+'</td><td>'+meter(s.ot)+'</td><td class="num">'+s.c+'</td><td class="num">'+(s.c?"−"+hrs(s.c*g.c):"0")+'</td></tr>'}).join("")+'</tbody></table></div><div class="pad" style="color:var(--muted);font-size:13px">These figures also appear on the KPI cards: “First-time-right” and “on time” KPIs show the month’s result from all projects, and each C code is deducted from the monthly score automatically.</div>';
+  return h}
+function hoursTab(c,pr){
+  var rows=[],ds={},ts={},ppl={},n=0;
+  Object.keys(S.time).forEach(function(u){var seat=S.roster[(S.links[u]||{}).seat||u],t=S.time[u]||{};Object.keys(t.weeks||{}).forEach(function(w){var wk=t.weeks[w],st=tStatus(u,w);if(st==="draft"||st==="returned")return;
+    (wk.entries||[]).forEach(function(e){if(e.p!==pr.id)return;var h=+e.h||0,dep=seat?seat.team:"Unassigned",key=e.cat+"|"+e.task;n+=h;ppl[u]=1;
+      if(!ds[dep])ds[dep]={n:0,o:0,p:{}};ds[dep].n+=h;ds[dep].p[u]=1;
+      if(!ts[key])ts[key]={cat:e.cat,task:e.task,n:0,p:{}};ts[key].n+=h;ts[key].p[u]=1})})});
+  var u2=used(pr.id),ot=0;
+  Object.keys(S.approvals).forEach(function(u){var a=S.approvals[u]||{},seat=S.roster[(S.links[u]||{}).seat||u],dep=seat?seat.team:"Unassigned";Object.keys(a.ot||{}).forEach(function(id){var x=a.ot[id];if(x.status==="approved"&&x.p===pr.id){ot+=+x.h||0;if(!ds[dep])ds[dep]={n:0,o:0,p:{}};ds[dep].o+=+x.h||0;ds[dep].p[u]=1;ppl[u]=1}})});
+  var h='<div class="tiles"><div><span class="lbl">Total hours</span><div class="big">'+hrs(n+ot)+'h</div></div><div><span class="lbl">Working hours</span><div class="big">'+hrs(n)+'h</div></div><div><span class="lbl">Overtime hours</span><div class="big">'+hrs(ot)+'h</div></div><div><span class="lbl">Team size</span><div class="big">'+Object.keys(ppl).length+'</div></div></div>';
+  var dk=Object.keys(ds),tk=Object.keys(ts).sort(function(a,b){return ts[b].n-ts[a].n});
+  if(!dk.length)return h+'<div class="empty">No submitted hours on this project yet.</div>';
+  h+='<div class="scroll"><table><thead><tr><th>Department</th><th class="num">Engineers</th><th class="num">Total hours</th><th class="num">Working hours</th><th class="num">Overtime hours</th><th class="num">OT %</th></tr></thead><tbody>'+dk.map(function(d){var x=ds[d],tt=x.n+x.o;return '<tr><td><b>'+esc(d)+'</b></td><td class="num">'+Object.keys(x.p).length+'</td><td class="num">'+hrs(tt)+'h</td><td class="num">'+hrs(x.n)+'h</td><td class="num">'+hrs(x.o)+'h</td><td class="num">'+(tt?Math.round(x.o/tt*100):0)+'%</td></tr>'}).join("")+'</tbody></table></div>';
+  h+='<div class="scroll" style="border-top:1px solid var(--line)"><table><thead><tr><th>Task</th><th>Category</th><th class="num">Engineers</th><th class="num">Working hours</th></tr></thead><tbody>'+tk.map(function(k){var x=ts[k];return '<tr><td>'+esc(x.task)+'</td><td>'+esc(x.cat)+'</td><td class="num">'+Object.keys(x.p).length+'</td><td class="num">'+hrs(x.n)+'h</td></tr>'}).join("")+'</tbody></table></div>';
+  return h+'<div class="pad" style="color:var(--muted);font-size:13px">Counts submitted and approved timesheets and approved overtime that your role can see. Charged to the project so far (approved only, overtime at double): '+hrs(u2.charged)+' h.</div>'}
+function saveDeliv(pr,mut,msg){var doc=clone(pr);doc.deliverables=doc.deliverables||[];if(mut(doc.deliverables)===false)return;doc.updatedBy=S.me.id;doc.updatedAt=new Date().toISOString();S.dedit=null;
+  write(function(){return S.db.doc("projects/"+doc.id).set(doc)},msg)}
+function delivClick(t,d){
+  var pr=S.psel&&S.projects[S.psel];
+  if(d.ptab){S.ptab=d.ptab;S.dedit=null;render();return true}
+  if(!pr)return false;
+  if(d.dedit!==undefined){S.dedit=d.dedit===""?null:+d.dedit;render();return true}
+  if(d.dadd){saveDeliv(pr,function(a){a.push({name:"New deliverable",dept:(pr.depts||[])[0]||"",due:"",status:"Planned",issued:"",rev:"",code:"",codeDate:""})},"Deliverable added. Update its details.");S.dedit=(pr.deliverables||[]).length;return true}
+  if(d.drem){var ri=+d.drem;if(!d.sure){d.sure="1";t.textContent="Confirm remove";return true}saveDeliv(pr,function(a){a.splice(ri,1)},"Deliverable removed.");return true}
+  if(d.dsave){var i=+d.dsave,name=$("#de-name").value.trim();if(!name){toast("Name the deliverable.");return true}
+    var today=iso(new Date()),v={name:name,dept:$("#de-dept").value,due:$("#de-due").value,status:$("#de-status").value,issued:$("#de-issued").value,rev:$("#de-rev").value.trim(),code:$("#de-code").value,codeDate:$("#de-codeDate").value};
+    if(v.status==="Issued"&&!v.issued)v.issued=today;if(v.status!=="Issued")v.issued="";
+    if(v.code&&!v.codeDate)v.codeDate=today;if(!v.code)v.codeDate="";
+    saveDeliv(pr,function(a){a[i]=v},v.code==="C"?"Saved. The C code is deducted from "+(v.dept||"the department")+"’s KPI scores for "+plabel(v.codeDate.slice(0,7))+".":"Deliverable saved.");return true}
+  return false}
+
+/* ---------- company objectives (annual operating plan) ---------- */
+var OSTAT={"Not started":"","On track":"good","At risk":"warn","Off track":"bad","Done":"good"};
+function canObj(c,k){return !c.preview&&!!S.db&&(S.me.role==="admin"||S.me.role==="executive"||(!!c.mine&&k.owner===c.mine))}
+function viewObjectives(c){
+  var objs=Object.keys(S.objectives).map(function(k){return S.objectives[k]}).filter(Boolean).sort(function(a,b){return a.n-b.n});
+  if(!objs.length)return '<section class="sheet"><h2>Objectives</h2><div class="empty">No objectives have been loaded yet.</div></section>';
+  var ks=Object.keys(S.okpis).map(function(id){var x=clone(S.okpis[id]);x.id=id;return x}).sort(function(a,b){return (a.order||0)-(b.order||0)});
+  var mgmt=!c.preview&&!!S.db&&(S.me.role==="admin"||S.me.role==="executive");
+  var set=ks.filter(function(k){return k.target}).length,rep=ks.filter(function(k){return k.actual}).length,ok=ks.filter(function(k){return k.status==="On track"||k.status==="Done"}).length;
+  var h='<section class="sheet"><h2>2027 objectives · WIDEVUES annual operating plan (draft)</h2><div class="tiles"><div><span class="lbl">Objectives</span><div class="big">'+objs.length+'</div></div><div><span class="lbl">Targets set</span><div class="big">'+set+' / '+ks.length+'</div></div><div><span class="lbl">Results reported</span><div class="big">'+rep+' / '+ks.length+'</div></div><div><span class="lbl">On track or done</span><div class="big">'+ok+'</div></div></div></section>';
+  objs.forEach(function(o){
+    var list=ks.filter(function(k){return k.obj===o.n});
+    h+='<section class="sheet"><h2><span class="grade" style="margin:0">'+esc(o.n)+'</span> '+esc(o.title)+'</h2><div class="pad" style="border-bottom:1px solid var(--line);color:var(--muted);font-size:14px;max-width:80ch">'+esc(o.text)+'</div>';
+    if(!list.length){h+='<div class="empty">No department KPI proposed for this objective yet.</div></section>';return}
+    h+='<div class="scroll"><table><thead><tr><th>Department</th><th>KPI</th><th>Baseline</th><th>2027 target</th><th>Latest result</th><th>Status</th><th></th></tr></thead><tbody>';
+    list.forEach(function(k){var ow=S.roster[k.owner],mine=c.seatId&&k.owner===c.seatId,ed=canObj(c,k);
+      h+='<tr class="'+(S.oedit===k.id?"sel":"")+'"><td><b>'+esc(k.dept)+'</b><span class="t2">'+esc(ow?ow.name:"")+(mine?" · you":"")+'</span></td><td>'+esc(k.kpi)+'<span class="t2">'+esc(k.contribution)+'</span></td><td>'+esc(k.baseline||"—")+'</td><td>'+(k.target?'<span class="mono">'+esc(k.target)+'</span>':'<span class="chip warn">Not set</span>')+'</td><td>'+(k.actual?'<span class="mono">'+esc(k.actual)+'</span>':"—")+(k.note?'<span class="t2">'+esc(k.note)+'</span>':"")+'</td><td><span class="chip '+(OSTAT[k.status]||"")+'">'+esc(k.status||"Not started")+'</span></td><td>'+(ed?'<button class="btn sm" data-oedit="'+esc(S.oedit===k.id?"":k.id)+'">'+(S.oedit===k.id?"Cancel":"Update")+'</button>':"")+'</td></tr>';
+      if(S.oedit===k.id&&ed){h+='<tr><td colspan="7" style="background:var(--sunk)"><div class="form" style="padding:8px 0">'
+        +(mgmt?'<label class="f"><span class="lbl">Baseline / period</span><input type="text" id="oe-baseline" maxlength="80" value="'+esc(k.baseline||"")+'"></label><label class="f"><span class="lbl">2027 target</span><input type="text" id="oe-target" maxlength="80" value="'+esc(k.target||"")+'"></label>':"")
+        +'<label class="f"><span class="lbl">Latest result</span><input type="text" id="oe-actual" maxlength="80" value="'+esc(k.actual||"")+'"></label><label class="f"><span class="lbl">Status</span><select id="oe-status">'+Object.keys(OSTAT).map(function(s){return '<option'+(s===(k.status||"Not started")?" selected":"")+'>'+s+'</option>'}).join("")+'</select></label>'
+        +'<label class="f full"><span class="lbl">Note</span><input type="text" id="oe-note" maxlength="300" value="'+esc(k.note||"")+'"></label><div class="full"><button class="btn pri" data-osave="'+esc(k.id)+'">Save</button>'+(mgmt?"":' <span style="color:var(--muted);font-size:13px">Baseline and target are set by management.</span>')+'</div></div></td></tr>'}});
+    h+='</tbody></table></div></section>'});
+  return h}
+function objClick(t,d){
+  if(d.oedit!==undefined){S.oedit=d.oedit||null;render();return true}
+  if(d.osave){var id=d.osave,k=clone(S.okpis[id]),c=ctx();if(!S.okpis[id]||!canObj(c,k))return true;
+    if($("#oe-baseline"))k.baseline=$("#oe-baseline").value.trim();if($("#oe-target"))k.target=$("#oe-target").value.trim();
+    k.actual=$("#oe-actual").value.trim();k.status=$("#oe-status").value;k.note=$("#oe-note").value.trim();k.updatedBy=S.me.id;k.updatedAt=new Date().toISOString();
+    S.oedit=null;write(function(){return S.db.doc("okpis/"+id).set(k)},"Objective KPI updated.");return true}
+  return false}
+
+/* ---------- events ---------- */
+document.addEventListener("click",function(ev){
+  var t=ev.target.closest("button,a");if(!t)return;var d=t.dataset;
+  if(t.parentNode&&t.parentNode.id==="tabs"){var hh=t.getAttribute("href").slice(1);S.want=hh;if(S.tab!==hh){S.tab=hh;S.sel=null;S.assign=null;S.pedit=null;S.oedit=null;render()}return}
+  if(projClick(t,d)||objClick(t,d))return;
+  if(t.id==="p-prev"&&S.period>FIRST){S.period=shift(S.period,-1);S.dirty=false;render()}
+  else if(t.id==="p-next"&&S.period<curPeriod()){S.period=shift(S.period,1);S.dirty=false;render()}
+  else if(d.save){saveEntry(S.sel,d.save)}
+  else if(t.id==="claim-go"){var v=$("#claim-sel").value;if(!v){toast("Choose your name first.");return}
+    if(S.me.isOwner){link(S.me.id,v,"Signed in to your job card.");return}
+    chain=chain.then(function(){return S.db.doc("claims/"+S.me.id).set({seat:v,at:new Date().toISOString()})}).then(function(){toast("Request sent.")},function(){toast("Your access level cannot send a request. Ask your team leader to assign your account to your seat.")})}
+  else if(t.id==="unclaim"){write(function(){return S.db.doc("claims/"+S.me.id).delete()},"Request cancelled.")}
+  else if(d.confirm){link(d.confirm,d.seat,"Account confirmed.")}
+  else if(d.reject){var r=d.reject;write(function(){return S.db.doc("claims/"+r).delete()},"Request rejected.")}
+  else if(d.pick){S.assign=null;link(d.pick,d.seat,"Account assigned.")}
+  else if(d.assign!==undefined){S.assign=d.assign||null;render();var q=$("#asg-q");if(q)q.focus()}
+  else if(d.unlink){var u=d.unlink;if(d.sure){write(function(){return S.db.doc("links/"+u).delete().then(function(){return S.db.doc("claims/"+u).delete()})},"Account removed from the seat.")}else{d.sure="1";t.textContent="Confirm remove"}}
+  else if(d.open!==undefined){S.sel=d.open||null;S.dirty=false;if(d.goto){S.tab=d.goto;location.hash=d.goto}render();var el=$("#detail");if(el)el.scrollIntoView({block:"start",behavior:"auto"})}
+  else if(d.filter!==undefined){S.filter=d.filter;render()}
+});
+document.addEventListener("input",function(ev){var t=ev.target;
+  if(projInput(t))return;
+  if(t.id==="asg-q"){var seat=S.assign,box=$("#asg-res");if(!S.user||!box)return;
+    S.user.search(t.value.trim()).then(function(hits){if(S.assign!==seat||!$("#asg-res"))return;box=$("#asg-res");box.textContent="";
+      hits=hits.filter(function(h){return h.id&&!S.links[h.id]});
+      if(!hits.length){var sp=document.createElement("span");sp.className="t2";sp.textContent=t.value.trim()?"No matching colleague without a seat. People outside your Claude organization cannot be found here.":"";box.appendChild(sp);return}
+      hits.forEach(function(h){var b=document.createElement("button");b.className="btn sm";b.dataset.pick=h.id;b.dataset.seat=seat;b.textContent=h.name||"Unnamed account";box.appendChild(b)})});return}
+  if(!t.dataset||!t.dataset.k)return;
+  var k=t.dataset.k,d=S.draft[k]||(S.draft[k]={a:null,n:""});
+  if(t.dataset.f==="a")d.a=t.value===""||isNaN(+t.value)?null:+t.value;else d.n=t.value;S.dirty=true});
+document.addEventListener("change",function(ev){var t=ev.target;
+  if(t.id==="viewas"){S.viewAs=t.value||null;S.sel=null;S.dirty=false;S.assign=null;render();return}
+  if(t.dataset&&(t.dataset.k||t.dataset.tp)){S.pending=true}});
+document.addEventListener("focusout",function(ev){if(ev.target&&ev.target.id==="asg-q")return;setTimeout(function(){if(S.pending)render()},0)});
+function route(){var h=location.hash.replace("#","");if(/^(my|hours|projects|objectives|team|company|access)$/.test(h)&&h!==S.tab){S.want=h;S.tab=h;S.sel=null;S.assign=null;S.pedit=null;S.oedit=null}render()}
+window.addEventListener("hashchange",route);
+
+/* ---------- boot ---------- */
+var slowT;
+function sub(name){S.db.collection(name).onSnapshot(function(snap){var o={};snap.docs.forEach(function(d){var x=d.data();if(x)o[d.id]=x});S[name]=o;S.loaded[name]=true;
+    if(!snap.metadata.fromCache){S.fresh++;if(S.fresh>=COLS.length){clearTimeout(slowT);S.slow=false}}
+    if(allLoaded())moveStaged();render()},
+  function(e){S.err=(e&&e.code)||"error";S.loaded[name]=true;clearTimeout(slowT);S.slow=false;render()})}
+function boot(){
+  route();
+  if(!window.claude||!window.claude.use){S.ready=true;render();return}
+  Promise.all([window.claude.use("db"),window.claude.use("user")]).then(function(r){
+    S.db=r[0];S.user=r[1];S.ready=true;
+    var p=S.user?S.user.me():Promise.resolve({id:null,isOwner:false,canEdit:false,name:""});
+    return p.then(function(x){S.me=x;
+      if(!S.db){render();return}
+      slowT=setTimeout(function(){S.slow=true;COLS.forEach(function(k){S.loaded[k]=true});render()},10000);
+      COLS.forEach(sub)})
+  }).catch(function(){S.ready=true;render()});
+}
+window.TRrender=render;window.TRstate=S;
+boot();
+})();

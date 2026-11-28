@@ -1,0 +1,38 @@
+{
+  "roster": {
+    "gm": {"id": "gm", "name": "Demo General Manager", "title": "General Manager", "grade": "G17", "team": "Executive", "role": "management", "manager": null, "card": "manager", "cardId": "DEMO-001", "vacant": false, "order": 1},
+    "arc-lead": {"id": "arc-lead", "name": "Demo Team Leader", "title": "Team Leader — Architecture", "grade": "G10", "team": "Architecture", "role": "leader", "manager": "gm", "card": "leader", "cardId": "DEMO-002", "vacant": false, "order": 2},
+    "arc-01": {"id": "arc-01", "name": "Demo Engineer One", "title": "Junior Architecture Engineer", "grade": "G6", "team": "Architecture", "role": "user", "manager": "arc-lead", "card": "engineer", "cardId": "DEMO-003", "vacant": false, "order": 3},
+    "arc-02": {"id": "arc-02", "name": "Demo Engineer Two", "title": "Junior Architecture Engineer", "grade": "G6", "team": "Architecture", "role": "user", "manager": "arc-lead", "card": "engineer", "cardId": "DEMO-004", "vacant": false, "order": 4},
+    "str-lead": {"id": "str-lead", "name": "Demo Structural Leader", "title": "Team Leader — Structural", "grade": "G10", "team": "Structural", "role": "leader", "manager": "gm", "card": "leader", "cardId": "DEMO-005", "vacant": false, "order": 5},
+    "str-01": {"id": "str-01", "name": "Vacant seat", "title": "Junior Structural Engineer", "grade": "G6", "team": "Structural", "role": "user", "manager": "str-lead", "card": "engineer", "cardId": "DEMO-006", "vacant": true, "order": 6}
+  },
+  "cards": {
+    "engineer": {"title": "Engineer", "kpis": [
+      {"k": "tasks-on-time", "name": "Tasks on time", "target": "≥ 90%", "op": ">=", "tv": 90, "unit": "%", "freq": "Monthly", "pillar": "Process & workflow", "w": 40, "w0": 60, "meaning": "You finish assigned tasks by the agreed date.", "measure": "", "how": "Confirm the date when you accept a task."},
+      {"k": "first-time-right", "name": "First-time-right work", "target": "≥ 80%", "op": ">=", "tv": 80, "unit": "%", "freq": "Monthly", "pillar": "Customer", "w": 40, "w0": 40, "meaning": "Work passes checking without major comments.", "measure": "", "how": "Self-check before submitting."},
+      {"k": "defects-per-sheet", "name": "Defects per sheet", "target": "≤ 0.7 per sheet", "op": "<=", "tv": 0.7, "unit": "per sheet", "freq": "Quarterly", "pillar": "Process & workflow", "w": 20, "w0": 0, "meaning": "Errors found per drawing sheet.", "measure": "", "how": "Learn from every comment."}
+    ]},
+    "leader": {"title": "Team Leader", "kpis": [
+      {"k": "team-tasks-on-time", "name": "Team tasks on time", "target": "≥ 90%", "op": ">=", "tv": 90, "unit": "%", "freq": "Monthly", "pillar": "Process & workflow", "w": 50, "w0": 60, "meaning": "The team delivers on the agreed dates.", "measure": "", "how": ""},
+      {"k": "first-time-right-packages", "name": "First-time-right packages", "target": "≥ 85%", "op": ">=", "tv": 85, "unit": "%", "freq": "Monthly", "pillar": "Customer", "w": 50, "w0": 40, "meaning": "Packages accepted without resubmission.", "measure": "", "how": ""}
+    ]},
+    "manager": {"title": "General Manager", "kpis": [
+      {"k": "on-time-delivery", "name": "On-time delivery", "target": "≥ 90%", "op": ">=", "tv": 90, "unit": "%", "freq": "Monthly", "pillar": "", "meaning": "Packages delivered on or before the committed date.", "measure": "", "how": ""}
+    ]}
+  },
+  "objectives": {
+    "o1": {"n": 1, "title": "Deliver coordinated engineering information at every milestone", "text": "Demo objective. Replace it with your own annual objectives."}
+  },
+  "okpis": {
+    "k01": {"obj": 1, "order": 1, "dept": "Architecture", "owner": "arc-lead", "contribution": "Sign off coordinated packages", "kpi": "Packages accepted without resubmission (%)", "baseline": "To be established", "target": "≥ 85%", "actual": "", "status": "Not started", "note": ""}
+  },
+  "users": [
+    {"email": "gm@demo.example", "name": "Demo General Manager", "role": "executive", "seat": "gm"},
+    {"email": "leader@demo.example", "name": "Demo Team Leader", "role": "team_leader", "seat": "arc-lead"},
+    {"email": "engineer1@demo.example", "name": "Demo Engineer One", "role": "engineer", "seat": "arc-01"},
+    {"email": "engineer2@demo.example", "name": "Demo Engineer Two", "role": "engineer", "seat": "arc-02"},
+    {"email": "str-leader@demo.example", "name": "Demo Structural Leader", "role": "team_leader", "seat": "str-lead"},
+    {"email": "hr@demo.example", "name": "Demo HR", "role": "hr", "seat": ""}
+  ]
+}

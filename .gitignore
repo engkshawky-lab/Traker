@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+backend/data/
+*.db
+secret.key
+.env
+# real staff, job-card and salary files must never be committed
+*seed*.json
+!samples/demo_seed.json

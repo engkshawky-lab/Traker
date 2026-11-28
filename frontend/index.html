@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>First Option Tracker</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="gate"><section class="sheet gatebox"><div class="empty">Loading…</div></section></div>
+<div id="shell" hidden>
+<div class="wrap">
+  <header class="bar">
+    <h1 class="brand">First Option Tracker<small>KPIs · projects · timesheets · objectives</small></h1>
+    <div class="sp"></div>
+    <div class="period" aria-label="Reporting month">
+      <button class="btn sm" id="p-prev" aria-label="Previous month">‹</button>
+      <span id="p-label"></span>
+      <button class="btn sm" id="p-next" aria-label="Next month">›</button>
+    </div>
+    <div class="who" id="who"></div>
+  </header>
+  <nav class="tabs" id="tabs" aria-label="Views"></nav>
+  <div id="notes"></div>
+  <main id="view"><section class="sheet"><div class="empty">Loading job cards…</div></section></main>
+</div>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+</div>
+<script src="api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
