@@ -1,0 +1,266 @@
+/* Modules beyond the core tracker: navigation, HR, self-service, team, admin.
+   Finance, executive, tasks, tickets and appraisals are in modules2.js.
+   Each view is a function returning HTML; actions are named in data-m attributes. */
+(function () {
+  "use strict";
+  var A = window.TRapp, S = window.TRstate, esc = A.esc, hrs = A.hrs;
+  var $ = function (q) { return document.querySelector(q); };
+  var UI = { edit: null, f: {}, note: "" };
+  var views = {}, actions = {};
+
+  /* ---------- helpers shared with modules2.js ---------- */
+  function is() { return Array.prototype.indexOf.call(arguments, S.me.role) >= 0; }
+  function inpost() { return A.seats().filter(function (s) { return !s.vacant; }); }
+  function seatName(id) { var s = S.roster[id]; return s ? s.name : "—"; }
+  function money(v) { return "EGP " + Math.round(+v || 0).toLocaleString("en-US"); }
+  function clone(o) { return JSON.parse(JSON.stringify(o || {})); }
+  function sheet(title, inner, right) { return '<section class="sheet"><h2>' + title + (right ? '<span class="sp"></span>' + right : '') + '</h2>' + inner + '</section>'; }
+  function btn(label, m, attrs, cls) { var a = ""; for (var k in attrs || {}) a += ' data-' + k + '="' + esc(attrs[k]) + '"'; return '<button class="btn ' + (cls || "sm") + '" data-m="' + m + '"' + a + '>' + label + '</button>'; }
+  function tiles(list) { return '<div class="tiles">' + list.map(function (t) { return '<div><span class="lbl">' + esc(t[0]) + '</span><div class="big">' + t[1] + '</div></div>'; }).join("") + '</div>'; }
+  /* heads starting with "#" are right-aligned numbers; cells are already-escaped HTML */
+  function tbl(heads, rows, empty) {
+    if (!rows.length) return '<div class="empty">' + esc(empty || "Nothing here yet.") + '</div>';
+    return '<div class="scroll"><table><thead><tr>' + heads.map(function (h) { return h.charAt(0) === "#" ? '<th class="num">' + esc(h.slice(1)) + '</th>' : '<th>' + esc(h) + '</th>'; }).join("") + '</tr></thead><tbody>'
+      + rows.map(function (r) { return '<tr>' + r.map(function (c, i) { return '<td' + ((heads[i] || "").charAt(0) === "#" ? ' class="num"' : '') + '>' + (c == null ? "" : c) + '</td>'; }).join("") + '</tr>'; }).join("") + '</tbody></table></div>';
+  }
+  /* fields: {k,label,type:text|number|date|time|select|area,options:[[value,label]]|[value],full} */
+  function form(fields, obj, actionsHtml) {
+    obj = obj || {};
+    return '<div class="form">' + fields.map(function (f) {
+      var v = obj[f.k] == null ? "" : obj[f.k], id = 'mf-' + f.k, c;
+      if (f.type === "select") c = '<select id="' + id + '">' + f.options.map(function (o) { var val = Array.isArray(o) ? o[0] : o, lab = Array.isArray(o) ? o[1] : o; return '<option value="' + esc(val) + '"' + (String(val) === String(v) ? " selected" : "") + '>' + esc(lab) + '</option>'; }).join("") + '</select>';
+      else if (f.type === "area") c = '<textarea id="' + id + '" rows="' + (f.rows || 3) + '" maxlength="' + (f.max || 2000) + '">' + esc(v) + '</textarea>';
+      else c = '<input type="' + (f.type || "text") + '" id="' + id + '" value="' + esc(v) + '"' + (f.type === "number" ? ' step="any" min="0"' : ' maxlength="' + (f.max || 200) + '"') + (f.ph ? ' placeholder="' + esc(f.ph) + '"' : '') + '>';
+      return '<label class="f' + (f.full || f.type === "area" ? " full" : "") + '"><span class="lbl">' + esc(f.label) + '</span>' + c + '</label>';
+    }).join("") + (actionsHtml ? '<div class="full">' + actionsHtml + '</div>' : '') + '</div>';
+  }
+  function read(fields) { var o = {}; fields.forEach(function (f) { var el = $("#mf-" + f.k); if (!el) return; o[f.k] = f.type === "number" ? (el.value === "" ? "" : Math.max(0, +el.value || 0)) : el.value.trim(); }); return o; }
+  function put(path, doc, msg) { A.write(function () { return S.db.doc(path).set(doc); }, msg); }
+  function csv(name, heads, rows) {
+    var q = function (v) { v = String(v == null ? "" : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var text = "﻿" + [heads].concat(rows).map(function (r) { return r.map(q).join(","); }).join("\r\n");
+    var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" })); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }
+  function lines(v) { return String(v || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean); }
+  function org() { var o = S.config.org || {}; return { companies: o.companies || ["First Option Engineering Services"], departments: o.departments && o.departments.length ? o.departments : A.teamNames(), positions: o.positions || [], leaveDays: o.leaveDays == null ? 21 : +o.leaveDays, workStart: o.workStart || "09:00" }; }
+  function fin() { var f = S.config.finance || {}; return { rates: f.rates || {}, otPay: f.otPay == null ? 1.35 : +f.otPay, overhead: f.overhead == null ? 0 : +f.overhead }; }
+  function rate(seatId) { var p = S.pay[seatId], s = S.roster[seatId]; return +(p && p.hourly) || +(fin().rates[s ? A.cat(s) : ""]) || 0; }
+  /* approved hours: normal from approved weeks, overtime from approved requests */
+  function approvedHours(filter) {
+    var out = [];
+    Object.keys(S.approvals).forEach(function (seat) {
+      var a = S.approvals[seat] || {};
+      Object.keys(a.weeks || {}).forEach(function (w) { var x = a.weeks[w]; if (x.status !== "approved") return; Object.keys(x.totals || {}).forEach(function (p) { out.push({ seat: seat, p: p, date: w, n: +x.totals[p].n || 0, o: 0 }); }); });
+      Object.keys(a.ot || {}).forEach(function (id) { var x = a.ot[id]; if (x.status === "approved") out.push({ seat: seat, p: x.p, date: x.date || "", n: 0, o: +x.h || 0 }); });
+    });
+    return filter ? out.filter(filter) : out;
+  }
+  function workdays(from, to) { var n = 0, a = from.split("-"), d = new Date(+a[0], +a[1] - 1, +a[2]), end = to || from; while (A.iso(d) <= end && n < 400) { var g = d.getDay(); if (g !== 5 && g !== 6) n++; d.setDate(d.getDate() + 1); } return n; }
+  function leaveStatus(seat, r) { var d = ((S.leaveapp[seat] || {}).items || {})[r.id]; return d ? d.status : "pending"; }
+  var LST = { pending: ["Pending", "warn"], approved: ["Approved", "good"], rejected: ["Rejected", "bad"] };
+  function chip(text, cls) { return '<span class="chip ' + (cls || "") + '">' + esc(text) + '</span>'; }
+  function myScope(c) { return c.scope.filter(function (s) { return !s.vacant && s.id !== c.seatId; }); }
+
+  /* ---------- navigation ---------- */
+  var NAV = [
+    ["my", "My KPIs", "Home"], ["hours", "Timesheets", "Home"],
+    ["month", "Monthly timesheet", "Home", function (c) { return !!c.seat; }],
+    ["requests", "My leave requests", "Home", function (c) { return !!c.seat; }],
+    ["attendance", "My attendance", "Home", function (c) { return !!c.seat; }],
+    ["salary", "My salary", "Home", function (c) { return !!c.seat && !c.preview; }],
+    ["perf", "My appraisals", "Home", function (c) { return !!c.seat; }],
+    ["tickets", "IT and R&D tickets", "Home", function () { return true; }],
+    ["directory", "Employee directory", "Home", function () { return true; }],
+    ["team", "My team", "Team"],
+    ["teamreq", "Leave approvals", "Team", function (c) { return c.eff === "leader" || c.eff === "management" || is("hr"); }],
+    ["appraise", "Manager appraisals", "Team", function (c) { return c.eff === "leader" || c.eff === "management"; }],
+    ["deleg", "Approval delegation", "Team", function (c) { return !!c.mine && is("team_leader", "pm", "executive"); }],
+    ["projects", "Projects", "Projects"],
+    ["tasks", "Tasks", "Projects", function (c) { return !!c.seat || c.eff === "management"; }],
+    ["taskprog", "Task progress", "Projects", function (c) { return c.eff === "leader" || c.eff === "management" || is("doc_control"); }],
+    ["objectives", "Objectives", "Projects"],
+    ["company", "Company KPIs", "Executive"],
+    ["exec", "Executive dashboard", "Executive", function () { return is("admin", "executive"); }],
+    ["depts", "Department analytics", "Executive", function () { return is("admin", "executive"); }],
+    ["resources", "Resource allocation", "Executive", function () { return is("admin", "executive", "pm"); }],
+    ["budgets", "Project budgets", "Financial", function () { return is("admin", "executive", "accountant"); }],
+    ["invoices", "Invoices and payments", "Financial", function () { return is("admin", "executive", "accountant"); }],
+    ["cash", "Cash flow", "Financial", function () { return is("admin", "executive", "accountant"); }],
+    ["rates", "Rates and overhead", "Financial", function () { return is("admin", "executive", "accountant"); }],
+    ["employees", "Employees", "HR", function () { return is("admin", "hr"); }],
+    ["attadmin", "Attendance", "HR", function () { return is("admin", "hr", "executive"); }],
+    ["payroll", "Payroll", "HR", function () { return is("admin", "hr", "accountant"); }],
+    ["otan", "Overtime analytics", "HR", function () { return is("admin", "hr", "executive", "accountant"); }],
+    ["access", "Users", "Admin"],
+    ["org", "Companies and departments", "Admin", function () { return is("admin", "hr"); }],
+    ["templates", "Task templates", "Admin", function () { return is("admin", "executive", "pm"); }],
+    ["apptpl", "Appraisal template", "Admin", function () { return is("admin", "executive", "hr"); }],
+    ["roleperm", "Role permissions", "Admin", function () { return is("admin"); }],
+    ["logins", "Sign-in activity", "Admin", function () { return is("admin"); }]
+  ];
+  function nav(tabs, c) {
+    var core = {}; tabs.forEach(function (t) { core[t[0]] = 1; });
+    var hidden = (((S.config.roles || {}).hidden || {})[S.me.role]) || [];
+    return NAV.filter(function (n) { if (S.me.role !== "admin" && hidden.indexOf(n[0]) >= 0) return false; return n[3] ? n[3](c) : core[n[0]]; });
+  }
+  function navHtml(tabs, cur) {
+    var g = "", h = "";
+    tabs.forEach(function (t) { if (t[2] !== g) { g = t[2]; h += '<span class="navh">' + esc(g) + '</span>'; } h += '<a href="#' + t[0] + '"' + (t[0] === cur ? ' aria-current="page"' : '') + '>' + esc(t[1]) + '</a>'; });
+    return h;
+  }
+
+  /* ---------- Home ---------- */
+  views.directory = function () {
+    var rows = inpost().map(function (s) { var e = S.employees[s.id] || {}; return ['<b>' + esc(s.name) + '</b>', esc(s.title), esc(e.dept || s.team), '<span class="mono">' + esc(e.code || "") + '</span>', esc(e.email || ""), esc(e.phone || "")]; });
+    return sheet("Employee directory · " + rows.length, tbl(["Name", "Position", "Department", "Code", "Email", "Phone"], rows));
+  };
+  function monthEntries(seat, period) { var out = [], t = S.time[seat] || {}; Object.keys(t.weeks || {}).forEach(function (w) { (t.weeks[w].entries || []).forEach(function (e) { if (String(e.date).slice(0, 7) === period) out.push({ e: e, st: A.tStatus(seat, w) }); }); }); return out; }
+  views.month = function (c) {
+    var list = monthEntries(c.seatId, S.period), byDay = {}, byProj = {}, tot = 0;
+    list.forEach(function (x) { var h = +x.e.h || 0; tot += h; byDay[x.e.date] = (byDay[x.e.date] || 0) + h; byProj[x.e.p] = (byProj[x.e.p] || 0) + h; });
+    var ot = approvedHours(function (x) { return x.seat === c.seatId && x.o && x.date.slice(0, 7) === S.period; }).reduce(function (s, x) { return s + x.o; }, 0);
+    return sheet("Monthly timesheet · " + esc(A.plabel(S.period)), tiles([["Logged hours", hrs(tot)], ["Days with entries", Object.keys(byDay).length], ["Approved overtime", hrs(ot)], ["Projects", Object.keys(byProj).length]])
+      + tbl(["Project", "#Hours"], Object.keys(byProj).map(function (p) { return [esc((S.projects[p] || {}).name || "Removed project"), hrs(byProj[p])]; }), "No time entries this month."))
+      + sheet("By day", tbl(["Date", "#Hours"], Object.keys(byDay).sort().map(function (d) { return ['<span class="mono">' + esc(d) + '</span>', hrs(byDay[d])]; }), "No time entries this month."));
+  };
+  var LEAVE_F = [{ k: "type", label: "Type", type: "select", options: ["Annual leave", "Sick leave", "Unpaid leave", "Permission"] }, { k: "from", label: "From", type: "date" }, { k: "to", label: "To", type: "date" }, { k: "reason", label: "Reason", full: true }];
+  function leaveUsed(seat, year) { return ((S.leave[seat] || {}).requests || []).filter(function (r) { return r.type === "Annual leave" && String(r.from).slice(0, 4) === year && leaveStatus(seat, r) === "approved"; }).reduce(function (s, r) { return s + (+r.days || 0); }, 0); }
+  views.requests = function (c) {
+    var seat = c.seatId, own = !c.preview && c.mine === seat, year = S.period.slice(0, 4), used = leaveUsed(seat, year), ent = org().leaveDays;
+    var list = ((S.leave[seat] || {}).requests || []).slice().sort(function (a, b) { return String(b.from).localeCompare(String(a.from)); });
+    return sheet("Leave balance · " + year, tiles([["Annual entitlement", ent + " days"], ["Approved", used + " days"], ["Remaining", (ent - used) + " days"], ["Pending requests", list.filter(function (r) { return leaveStatus(seat, r) === "pending"; }).length]]))
+      + (own ? sheet("New leave request", form(LEAVE_F, UI.f.leave, btn("Send request", "leave-add", {}, "pri"))) : "")
+      + sheet("My requests", tbl(["Type", "From", "To", "#Working days", "Status", "Reason", ""], list.map(function (r) { var st = leaveStatus(seat, r); return [esc(r.type), '<span class="mono">' + esc(r.from) + '</span>', '<span class="mono">' + esc(r.to) + '</span>', r.days, chip(LST[st][0], LST[st][1]), esc(r.reason || ""), own && st === "pending" ? btn("Cancel", "leave-cancel", { id: r.id }) : ""]; }), "No leave requests yet."));
+  };
+  actions["leave-add"] = function () {
+    var c = A.ctx(), v = read(LEAVE_F); UI.f.leave = v;
+    if (!v.from) { A.toast("Choose the first day of the leave."); return; }
+    if (!v.to || v.to < v.from) v.to = v.from;
+    var doc = clone(S.leave[c.mine]); doc.requests = doc.requests || [];
+    doc.requests.push({ id: A.newId(), type: v.type, from: v.from, to: v.to, days: workdays(v.from, v.to), reason: v.reason.slice(0, 300), at: new Date().toISOString() });
+    UI.f.leave = null; put("leave/" + c.mine, doc, "Leave request sent.");
+  };
+  actions["leave-cancel"] = function (d) { var c = A.ctx(), doc = clone(S.leave[c.mine]); doc.requests = (doc.requests || []).filter(function (r) { return r.id !== d.id; }); put("leave/" + c.mine, doc, "Request cancelled."); };
+  function attRows(seat, period) { var days = (S.attendance[seat] || {}).days || {}; return Object.keys(days).filter(function (d) { return d.slice(0, 7) === period; }).sort().map(function (d) { var x = days[d], m = x.in && x.out ? (parseInt(x.out, 10) * 60 + +x.out.slice(3) - parseInt(x.in, 10) * 60 - +x.in.slice(3)) / 60 : 0; return { date: d, in: x.in || "", out: x.out || "", h: Math.max(0, m), late: !!x.in && x.in > org().workStart }; }); }
+  views.attendance = function (c) {
+    var rows = attRows(c.seatId, S.period);
+    return sheet("My attendance · " + esc(A.plabel(S.period)), tiles([["Days present", rows.length], ["Hours", hrs(rows.reduce(function (s, r) { return s + r.h; }, 0))], ["Late arrivals", rows.filter(function (r) { return r.late; }).length], ["Work starts", org().workStart]])
+      + tbl(["Date", "In", "Out", "#Hours", ""], rows.map(function (r) { return ['<span class="mono">' + r.date + '</span>', '<span class="mono">' + esc(r.in) + '</span>', '<span class="mono">' + esc(r.out) + '</span>', hrs(r.h), r.late ? chip("Late", "warn") : ""]; }), "No attendance recorded for this month. HR uploads attendance."));
+  };
+  function payslip(seat, period) { var p = S.pay[seat] || {}, ot = approvedHours(function (x) { return x.seat === seat && x.o && x.date.slice(0, 7) === period; }).reduce(function (s, x) { return s + x.o; }, 0), r = rate(seat), otPay = ot * r * fin().otPay; return { salary: +p.salary || 0, hourly: r, ot: ot, otPay: otPay, total: (+p.salary || 0) + otPay }; }
+  views.salary = function (c) {
+    if (!S.pay[c.seatId]) return sheet("My salary", '<div class="empty">No salary record has been entered for you yet. HR maintains salary records.</div>');
+    var p = payslip(c.seatId, S.period);
+    return sheet("My salary · " + esc(A.plabel(S.period)), tiles([["Monthly salary", money(p.salary)], ["Approved overtime", hrs(p.ot) + " h"], ["Overtime pay", p.hourly ? money(p.otPay) : "Set by HR"], ["Total", p.hourly || !p.ot ? money(p.total) : money(p.salary) + " + overtime"]])
+      + '<div class="pad" style="color:var(--muted);font-size:13px">' + (p.hourly ? 'Overtime pay = approved overtime hours × your hourly rate (' + money(p.hourly) + ') × ' + fin().otPay + '. ' : 'Your overtime pay is calculated by HR from your position rate. ') + 'This is an estimate before deductions; your payslip from HR is the official figure.</div>');
+  };
+
+  /* ---------- Team ---------- */
+  views.teamreq = function (c) {
+    var pool = is("hr", "admin") ? inpost().filter(function (s) { return s.id !== c.seatId; }) : myScope(c), can = !c.preview, rows = [], hist = [];
+    pool.forEach(function (s) { ((S.leave[s.id] || {}).requests || []).forEach(function (r) { var st = leaveStatus(s.id, r); (st === "pending" ? rows : hist).push({ s: s, r: r, st: st }); }); });
+    return sheet("Leave requests waiting", tbl(["Name", "Type", "From", "To", "#Days", "#Balance left", "Reason", ""], rows.map(function (x) {
+      return ['<b>' + esc(x.s.name) + '</b>', esc(x.r.type), '<span class="mono">' + esc(x.r.from) + '</span>', '<span class="mono">' + esc(x.r.to) + '</span>', x.r.days, org().leaveDays - leaveUsed(x.s.id, String(x.r.from).slice(0, 4)), esc(x.r.reason || ""), can ? btn("Approve", "leave-dec", { seat: x.s.id, id: x.r.id, to: "approved" }, "sm pri") + " " + btn("Reject", "leave-dec", { seat: x.s.id, id: x.r.id, to: "rejected" }) : ""];
+    }), "No leave requests are waiting."))
+      + sheet("Decided", tbl(["Name", "Type", "From", "To", "#Days", "Status"], hist.sort(function (a, b) { return String(b.r.from).localeCompare(String(a.r.from)); }).slice(0, 40).map(function (x) { return [esc(x.s.name), esc(x.r.type), '<span class="mono">' + esc(x.r.from) + '</span>', '<span class="mono">' + esc(x.r.to) + '</span>', x.r.days, chip(LST[x.st][0], LST[x.st][1])]; }), "No decisions yet."));
+  };
+  actions["leave-dec"] = function (d) { var doc = clone(S.leaveapp[d.seat]); doc.items = doc.items || {}; doc.items[d.id] = { status: d.to, by: S.me.uid, at: new Date().toISOString() }; put("leaveapp/" + d.seat, doc, d.to === "approved" ? "Leave approved." : "Leave rejected."); };
+  var DELEG_F = [{ k: "to", label: "Delegate my approvals to", type: "select", options: [] }, { k: "start", label: "From", type: "date" }, { k: "end", label: "Until", type: "date" }];
+  views.deleg = function (c) {
+    var cur = S.delegations[c.mine] || {}, f = clone(DELEG_F); f[0].options = [["", "Nobody"]].concat(inpost().filter(function (s) { return s.id !== c.mine; }).map(function (s) { return [s.id, s.name + " — " + s.title]; }));
+    var toMe = Object.keys(S.delegations).filter(function (k) { return S.delegations[k].to === c.mine; });
+    return sheet("Approval delegation", '<div class="pad" style="padding-bottom:0">While you are away, the person you choose can fill KPIs and approve timesheets, overtime and leave for your team, between the two dates.</div>' + form(f, cur, btn("Save delegation", "deleg-save", {}, "pri") + " " + (cur.to ? btn("Remove", "deleg-clear", {}, "") : "")))
+      + (toMe.length ? sheet("Delegated to you", tbl(["From", "Start", "Until"], toMe.map(function (k) { var d = S.delegations[k]; return [esc(seatName(k)), '<span class="mono">' + esc(d.start || "") + '</span>', '<span class="mono">' + esc(d.end || "") + '</span>']; }))) : "");
+  };
+  actions["deleg-save"] = function () { var c = A.ctx(), v = read(DELEG_F); if (!v.to || !v.start || !v.end || v.end < v.start) { A.toast("Choose a person and a valid date range."); return; } put("delegations/" + c.mine, { to: v.to, start: v.start, end: v.end, by: S.me.uid }, "Delegation saved."); };
+  actions["deleg-clear"] = function () { var c = A.ctx(); A.write(function () { return S.db.doc("delegations/" + c.mine).delete(); }, "Delegation removed."); };
+
+  /* ---------- HR ---------- */
+  function empFields() {
+    var o = org(), mgr = [["", "No manager"]].concat(inpost().map(function (s) { return [s.id, s.name]; })), cards = [["", "No KPI card"]].concat(Object.keys(S.cards).map(function (k) { return [k, S.cards[k].title || k]; }));
+    return [{ k: "name", label: "Full name" }, { k: "title", label: "Position" }, { k: "grade", label: "Grade", ph: "G6" }, { k: "team", label: "Department", type: "select", options: o.departments.concat(["Executive"]) },
+    { k: "manager", label: "Reports to", type: "select", options: mgr }, { k: "card", label: "KPI card", type: "select", options: cards },
+    { k: "role", label: "Job-card level", type: "select", options: [["user", "Engineer"], ["leader", "Team leader"], ["management", "Management"]] }, { k: "vacant", label: "Seat status", type: "select", options: [["", "In post"], ["1", "Vacant"]] },
+    { k: "code", label: "Employee code" }, { k: "email", label: "Email", type: "email" }, { k: "phone", label: "Phone" }, { k: "company", label: "Company", type: "select", options: o.companies },
+    { k: "join", label: "Date of joining", type: "date" }, { k: "contract", label: "Contract type", type: "select", options: ["Full time", "Part time", "Freelance"] },
+    { k: "salary", label: "Monthly salary (EGP)", type: "number" }, { k: "hourly", label: "Hourly rate (EGP)", type: "number" }];
+  }
+  views.employees = function () {
+    var e = UI.edit && UI.edit.v === "employees" ? UI.edit : null, h = "";
+    if (e) {
+      var s = S.roster[e.id] || {}, rec = S.employees[e.id] || {}, p = S.pay[e.id] || {};
+      var obj = { name: s.name, title: s.title, grade: s.grade, team: s.team, manager: s.manager || "", card: s.card || "", role: s.role || "user", vacant: s.vacant ? "1" : "", code: rec.code, email: rec.email, phone: rec.phone, company: rec.company, join: rec.join, contract: rec.contract || "Full time", salary: p.salary, hourly: p.hourly };
+      h += sheet(e.isNew ? "New employee" : "Edit " + esc(s.name || ""), form(empFields(), obj, btn("Save", "emp-save", {}, "pri") + " " + btn("Cancel", "edit-close", {}, "")));
+    }
+    var rows = A.seats().map(function (s) { var r = S.employees[s.id] || {}, p = S.pay[s.id] || {}; return ['<span class="mono">' + esc(r.code || "") + '</span>', '<b>' + esc(s.name) + '</b><span class="t2">' + esc(r.email || "") + '</span>', esc(s.title), esc(s.team), '<span class="mono">' + esc(r.join || "") + '</span>', esc(s.vacant ? "" : r.contract || ""), s.vacant ? chip("Vacant") : chip("Active", "good"), p.salary ? money(p.salary) : "—", btn("Edit", "emp-edit", { id: s.id })]; });
+    return h + sheet("Employees · " + inpost().length + " in post", tbl(["Code", "Name", "Position", "Department", "Joined", "Contract", "Status", "#Salary", ""], rows), btn("New employee", "emp-new", {}, "sm pri") + btn("Export CSV", "emp-csv"));
+  };
+  actions["emp-edit"] = function (d) { UI.edit = { v: "employees", id: d.id }; };
+  actions["emp-new"] = function () { UI.edit = { v: "employees", id: "e" + A.newId(), isNew: true }; };
+  actions["edit-close"] = function () { UI.edit = null; };
+  actions["emp-save"] = function () {
+    var e = UI.edit, v = read(empFields()); if (!v.name || !v.title) { A.toast("Enter the name and position."); return; }
+    var s = clone(S.roster[e.id]); s.id = e.id; s.name = v.name; s.title = v.title; s.grade = v.grade; s.team = v.team; s.manager = v.manager || null; s.card = v.card; s.role = v.role; s.vacant = !!v.vacant; if (s.order == null) s.order = A.seats().length + 1; if (s.cardId == null) s.cardId = "";
+    if (s.manager === s.id) { A.toast("A person cannot report to themselves."); return; }
+    UI.edit = null;
+    A.write(function () { return S.db.doc("roster/" + e.id).set(s).then(function () { return S.db.doc("employees/" + e.id).set({ code: v.code, email: v.email, phone: v.phone, company: v.company, dept: v.team, position: v.title, join: v.join, contract: v.contract }); }).then(function () { return S.db.doc("pay/" + e.id).set({ salary: v.salary === "" ? 0 : v.salary, hourly: v.hourly === "" ? 0 : v.hourly }); }); }, "Employee saved.");
+  };
+  actions["emp-csv"] = function () { csv("employees.csv", ["Code", "Name", "Position", "Grade", "Department", "Reports to", "Email", "Phone", "Joined", "Contract", "Status"], A.seats().map(function (s) { var r = S.employees[s.id] || {}; return [r.code, s.name, s.title, s.grade, s.team, seatName(s.manager), r.email, r.phone, r.join, r.contract, s.vacant ? "Vacant" : "Active"]; })); };
+  views.attadmin = function () {
+    var can = is("admin", "hr"), rows = inpost().map(function (s) { var r = attRows(s.id, S.period); return ['<b>' + esc(s.name) + '</b>', esc(s.team), r.length, hrs(r.reduce(function (a, x) { return a + x.h; }, 0)), r.filter(function (x) { return x.late; }).length]; });
+    return (can ? sheet("Upload attendance", '<div class="form"><label class="f full"><span class="lbl">Paste rows: employee code or email, date (YYYY-MM-DD), time in, time out</span><textarea id="att-text" rows="5" placeholder="0018, 2027-01-03, 09:02, 17:10"></textarea></label><div class="full">' + btn("Import rows", "att-import", {}, "pri") + ' <span style="color:var(--muted);font-size:13px">Rows are matched to employees by the code or email on their record. Existing days are replaced.</span></div></div>' + (UI.note ? '<div class="pad" style="padding-top:0"><div class="note" style="margin:0">' + esc(UI.note) + '</div></div>' : "")) : "")
+      + sheet("Attendance · " + esc(A.plabel(S.period)), tbl(["Name", "Department", "#Days present", "#Hours", "#Late"], rows));
+  };
+  actions["att-import"] = function () {
+    var key = {}; Object.keys(S.employees).forEach(function (id) { var e = S.employees[id]; if (e.code) key[String(e.code).toLowerCase()] = id; if (e.email) key[String(e.email).toLowerCase()] = id; });
+    var by = {}, bad = 0, ok = 0;
+    lines($("#att-text").value).forEach(function (l) { var p = l.split(/[,;\t]/).map(function (x) { return x.trim(); }), id = key[(p[0] || "").toLowerCase()]; if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(p[1] || "") || !/^\d{2}:\d{2}$/.test(p[2] || "")) { bad++; return; } (by[id] = by[id] || {})[p[1]] = { in: p[2], out: /^\d{2}:\d{2}$/.test(p[3] || "") ? p[3] : "" }; ok++; });
+    UI.note = ok + " rows imported" + (bad ? ", " + bad + " skipped (unknown employee or wrong format)." : ".");
+    var ids = Object.keys(by); if (!ids.length) return;
+    A.write(function () { return ids.reduce(function (pr, id) { return pr.then(function () { var doc = clone(S.attendance[id]); doc.days = doc.days || {}; for (var d in by[id]) doc.days[d] = by[id][d]; return S.db.doc("attendance/" + id).set(doc); }); }, Promise.resolve()); }, "Attendance imported.");
+  };
+  function payrollRows() { return inpost().map(function (s) { var p = payslip(s.id, S.period); return { s: s, p: p }; }); }
+  views.payroll = function () {
+    var rows = payrollRows(), tot = rows.reduce(function (a, x) { return a + x.p.total; }, 0), ot = rows.reduce(function (a, x) { return a + x.p.otPay; }, 0);
+    return sheet("Payroll · " + esc(A.plabel(S.period)), tiles([["Employees", rows.length], ["Salaries", money(tot - ot)], ["Overtime pay", money(ot)], ["Total", money(tot)]])
+      + tbl(["Name", "Department", "#Salary", "#Hourly rate", "#Approved OT h", "#OT pay", "#Total"], rows.map(function (x) { return ['<b>' + esc(x.s.name) + '</b>', esc(x.s.team), money(x.p.salary), money(x.p.hourly), hrs(x.p.ot), money(x.p.otPay), money(x.p.total)]; }))
+      + '<div class="pad" style="color:var(--muted);font-size:13px">Gross figures before tax, insurance and other deductions. Overtime pay = approved overtime hours × hourly rate × ' + fin().otPay + '.</div>', btn("Export CSV", "pay-csv"));
+  };
+  actions["pay-csv"] = function () { csv("payroll-" + S.period + ".csv", ["Code", "Name", "Department", "Salary", "Hourly rate", "Approved OT hours", "OT pay", "Total"], payrollRows().map(function (x) { return [(S.employees[x.s.id] || {}).code, x.s.name, x.s.team, x.p.salary, x.p.hourly, x.p.ot, Math.round(x.p.otPay), Math.round(x.p.total)]; })); };
+  views.otan = function () {
+    var year = S.period.slice(0, 4), list = approvedHours(function (x) { return x.o && x.date.slice(0, 4) === year; }), bySeat = {}, byDept = {}, tot = 0, cost = 0, canCost = Object.keys(S.pay).length > 1 || is("admin", "hr", "accountant", "executive");
+    list.forEach(function (x) { var s = S.roster[x.seat], d = s ? s.team : "Unassigned", c = x.o * rate(x.seat) * fin().otPay; tot += x.o; cost += c; bySeat[x.seat] = bySeat[x.seat] || { h: 0, c: 0 }; bySeat[x.seat].h += x.o; bySeat[x.seat].c += c; byDept[d] = byDept[d] || { h: 0, c: 0, p: {} }; byDept[d].h += x.o; byDept[d].c += c; byDept[d].p[x.seat] = 1; });
+    var top = Object.keys(bySeat).sort(function (a, b) { return bySeat[b].h - bySeat[a].h; }).slice(0, 10);
+    return sheet("Overtime analytics · " + year, tiles([["Approved overtime", hrs(tot) + " h"], ["Overtime cost", canCost ? money(cost) : "—"], ["Employees with overtime", Object.keys(bySeat).length], ["Average per employee", hrs(Object.keys(bySeat).length ? tot / Object.keys(bySeat).length : 0) + " h"]])
+      + tbl(["Department", "#Hours", "#Cost", "#Employees", "#% of total"], Object.keys(byDept).map(function (d) { var x = byDept[d]; return ['<b>' + esc(d) + '</b>', hrs(x.h), money(x.c), Object.keys(x.p).length, (tot ? Math.round(x.h / tot * 100) : 0) + "%"]; }), "No approved overtime this year."))
+      + sheet("Top 10 employees by overtime", tbl(["Employee", "Department", "#Hours", "#Cost"], top.map(function (id) { var s = S.roster[id] || {}; return [esc(s.name || id), esc(s.team || ""), hrs(bySeat[id].h), money(bySeat[id].c)]; }), "No approved overtime this year."));
+  };
+
+  /* ---------- Admin ---------- */
+  views.org = function () {
+    var o = org();
+    return sheet("Companies, departments and positions", '<div class="form"><label class="f"><span class="lbl">Companies (one per line)</span><textarea id="og-co" rows="5">' + esc(o.companies.join("\n")) + '</textarea></label><label class="f"><span class="lbl">Departments (one per line)</span><textarea id="og-dep" rows="5">' + esc(o.departments.join("\n")) + '</textarea></label><label class="f"><span class="lbl">Positions (one per line)</span><textarea id="og-pos" rows="5">' + esc(o.positions.join("\n")) + '</textarea></label><div><label class="f"><span class="lbl">Annual leave days</span><input type="number" id="og-leave" min="0" value="' + o.leaveDays + '"></label><label class="f" style="margin-top:12px"><span class="lbl">Work starts at</span><input type="time" id="og-start" value="' + esc(o.workStart) + '"></label></div><div class="full">' + btn("Save", "org-save", {}, "pri") + '</div></div>');
+  };
+  actions["org-save"] = function () { put("config/org", { companies: lines($("#og-co").value), departments: lines($("#og-dep").value), positions: lines($("#og-pos").value), leaveDays: Math.max(0, +$("#og-leave").value || 0), workStart: $("#og-start").value || "09:00" }, "Saved."); };
+  views.roleperm = function () {
+    var roles = ["executive", "pm", "team_leader", "doc_control", "hr", "accountant", "engineer"], labels = { executive: "Executive", pm: "Project Mgr", team_leader: "Team Leader", doc_control: "Doc Control", hr: "HR", accountant: "Accountant", engineer: "Engineer" }, hidden = (S.config.roles || {}).hidden || {};
+    var rows = NAV.map(function (n) { return ['<b>' + esc(n[1]) + '</b><span class="t2">' + esc(n[2]) + '</span>'].concat(roles.map(function (r) { return '<input type="checkbox" data-rp="' + r + '" data-nav="' + n[0] + '"' + ((hidden[r] || []).indexOf(n[0]) >= 0 ? "" : " checked") + ' aria-label="' + esc(n[1] + " for " + labels[r]) + '">'; })); });
+    return sheet("Role permissions · menu items", '<div class="pad" style="padding-bottom:0">Untick a box to hide a menu item from a role. A role only ever sees items its access level allows, so ticking a box cannot grant access: what each role can read and change is fixed on the server. Admin always sees everything.</div>' + tbl(["Menu item"].concat(roles.map(function (r) { return labels[r]; })), rows) + '<div class="actions">' + btn("Save changes", "rp-save", {}, "pri") + '</div>');
+  };
+  actions["rp-save"] = function () { var hidden = {}; document.querySelectorAll("[data-rp]").forEach(function (x) { if (!x.checked) (hidden[x.dataset.rp] = hidden[x.dataset.rp] || []).push(x.dataset.nav); }); put("config/roles", { hidden: hidden }, "Menu permissions saved."); };
+  views.logins = function () {
+    if (!UI.logins) { fetch("/api/logins", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) { UI.logins = j.logins || []; window.TRrender(); }); return sheet("Sign-in activity", '<div class="empty">Loading…</div>'); }
+    return sheet("Sign-in activity · last 200", tbl(["When", "Email", "Result", "Address"], UI.logins.map(function (l) { return ['<span class="mono">' + esc(l.at.replace("T", " ").slice(0, 16)) + '</span>', esc(l.email), l.ok ? chip("Signed in", "good") : chip("Failed", "bad"), '<span class="mono">' + esc(l.ip) + '</span>']; })), btn("Refresh", "logins-refresh"));
+  };
+  actions["logins-refresh"] = function () { UI.logins = null; };
+
+  /* ---------- wiring ---------- */
+  document.addEventListener("click", function (ev) {
+    var t = ev.target.closest("[data-m]"); if (!t) return;
+    var fn = actions[t.dataset.m]; if (!fn) return;
+    if (t.dataset.confirm && !t.dataset.sure) { t.dataset.sure = "1"; t.textContent = t.dataset.confirm; return; }
+    fn(t.dataset, t); window.TRrender();
+  });
+  window.MOD = { nav: nav, navHtml: navHtml, has: function (id) { return !!views[id]; }, view: function (id, c) { return views[id](c); } };
+  window.MODX = { views: views, actions: actions, UI: UI, is: is, inpost: inpost, seatName: seatName, money: money, clone: clone, sheet: sheet, btn: btn, tiles: tiles, tbl: tbl, form: form, read: read, put: put, csv: csv, lines: lines, org: org, fin: fin, rate: rate, approvedHours: approvedHours, chip: chip, myScope: myScope, $: $ };
+})();

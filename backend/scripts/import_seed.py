@@ -25,7 +25,7 @@ def main(path):
     seed = json.load(open(path, encoding="utf-8"))
     db.init()
     with db.Session() as s:
-        for coll in ("roster", "cards", "objectives", "okpis", "config"):
+        for coll in ("roster", "cards", "objectives", "okpis", "config", "employees"):
             for doc_id, data in (seed.get(coll) or {}).items():
                 db.put_doc(s, coll, doc_id, data)
             print(f"{coll}: {len(seed.get(coll) or {})} documents")

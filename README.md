@@ -56,8 +56,8 @@ DB_PASSWORD=... ADMIN_EMAIL=you@example.com ADMIN_PASSWORD=... docker compose up
 | `TR_SECRET_KEY` | Session signing key. If not set, a random key is generated and saved in the data folder. |
 | `TR_DATA_DIR` | Folder for the local database and the generated key. |
 
-Tests: `cd backend && python -m pytest` (6 tests covering sign-in, permissions by role, timesheet locking,
-objectives and user management).
+Tests: `cd backend && python -m pytest` (8 tests covering sign-in, permissions by role, timesheet and leave locking,
+pay and finance privacy, tickets, delegation, objectives and user management).
 
 ## Loading your own staff and KPI cards
 
@@ -95,13 +95,29 @@ its own. Only an Admin can grant the Admin role. The rules live in `backend/app/
   deactivating an account ends that person's sessions.
 - Serve the app over HTTPS in production.
 
+## Modules
+
+| Module | Screens |
+|---|---|
+| Home | My KPIs, timesheets, monthly timesheet, leave requests and balance, attendance, salary, appraisals, IT and R&D tickets, employee directory |
+| Team | My team (fill KPIs), timesheet and overtime approvals, leave approvals, manager appraisals, approval delegation |
+| Projects | Projects with deliverables and code tracker (A, B, C, D, Rejected) and hours breakdown, tasks, task progress, objectives |
+| Executive | Company KPIs, executive dashboard and project portfolio, department analytics, resource allocation |
+| Financial | Project budgets and actual labour cost, invoices and payments, cash flow, hourly rates and overhead |
+| HR | Employees (seat, record and pay), attendance upload, payroll with CSV export, overtime analytics |
+| Admin | Users, companies/departments/positions, task templates, appraisal template, menu permissions per role, sign-in activity |
+
+Cost figures use approved hours only: hours × the person's hourly rate (or their position rate), overtime × the
+overtime pay factor, plus the project's overhead percentage. Project hours are charged separately: normal hours
+once and overtime twice. Which review codes take KPI points off is a rule under Projects (default: C).
+
 ## Not built yet
 
-This is stage 1. The following modules of the previous system are not in this app yet:
-
-- **HR:** employee records, compensation, payroll, salary export, attendance, leave, overtime rates and budgets.
-- **Financial:** project budgets in EGP, hourly rates by position, cost and margin, cash flow, invoices, overhead.
-- **Executive:** portfolio dashboard, department analytics, resource allocation.
-- **Projects:** task templates and task budgets, task assignment and progress, approval delegations, proposals.
-- **Admin:** multiple companies, department and position management, per-menu role permissions, sign-in log.
-- **Other:** IT and R&D tickets, appraisal templates, sign-in with Google or Microsoft, data export.
+- Sign-in with Google or Microsoft. It needs OAuth credentials registered for your domain; accounts use email and password.
+- Payroll deductions (tax, social insurance, loans, bonuses). Payroll shows gross salary plus overtime pay.
+- National ID, medical ID and bank details on employee records, and employee photos.
+- Per-company separation of data. Companies are a label on the employee record only.
+- Proposals, recurring overhead, waste-time and sheet-production analysis, screen-time tracking.
+- Bulk import of employees from a spreadsheet through the screen (the import script covers it).
+- The role-permissions screen hides menu items per role; what each role can read and change is fixed in
+  `backend/app/perms.py`.

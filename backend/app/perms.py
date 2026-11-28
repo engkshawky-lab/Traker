@@ -1,10 +1,11 @@
 """Who may read and write what. Every rule here is enforced on the server.
 
-Records in `entries` (monthly KPI results), `time` (timesheets and overtime
-requests) and `approvals` are keyed by seat id, the position on the
+Personal records (`entries`, `time`, `approvals`, `pay`, `attendance`,
+`leave`, `leaveapp`, `appraisals`) are keyed by seat id, the position on the
 organization chart. A person's reach over other people's records follows the
-reporting line in `roster`.
+reporting line in `roster`, plus any approval delegation in force.
 """
+import datetime
 
 ROLES = {
     "admin": "Admin",
@@ -16,13 +17,32 @@ ROLES = {
     "accountant": "Accountant",
     "engineer": "Engineer",
 }
-COLLECTIONS = ["roster", "cards", "entries", "time", "approvals", "projects", "config", "objectives", "okpis"]
-OPEN_READ = {"roster", "cards", "projects", "config", "objectives", "okpis"}
-PERSONAL = {"entries", "time", "approvals"}
-SEES_ALL = {"admin", "executive", "hr"}
-SEES_ALL_HOURS = SEES_ALL | {"accountant"}
+COLLECTIONS = ["roster", "cards", "entries", "time", "approvals", "projects", "config", "objectives", "okpis",
+               "employees", "pay", "attendance", "leave", "leaveapp", "tasks", "finance", "tickets", "appraisals",
+               "delegations"]
+OPEN_READ = {"roster", "cards", "projects", "objectives", "okpis", "employees", "tasks", "delegations"}
+# who, besides the person and their managers, reads each personal collection
+PERSONAL = {
+    "entries": {"admin", "executive", "hr"},
+    "appraisals": {"admin", "executive", "hr"},
+    "time": {"admin", "executive", "hr", "accountant"},
+    "approvals": {"admin", "executive", "hr", "accountant"},
+    "attendance": {"admin", "executive", "hr"},
+    "leave": {"admin", "executive", "hr"},
+    "leaveapp": {"admin", "executive", "hr"},
+    "pay": {"admin", "executive", "hr", "accountant"},
+}
 LEADS = {"team_leader", "pm"}
 OKPI_OWNER_FIELDS = {"actual", "status", "note", "updatedBy", "updatedAt"}
+CONFIG_WRITE = {
+    "main": {"admin", "executive"},
+    "org": {"admin", "hr"},
+    "finance": {"admin", "executive", "accountant"},
+    "tasks": {"admin", "executive", "pm"},
+    "appraisal": {"admin", "executive", "hr"},
+    "roles": {"admin"},
+}
+FINANCE_READ = {"admin", "executive", "accountant", "pm", "hr"}
 
 
 def descendants(roster, seat):
@@ -36,24 +56,50 @@ def descendants(roster, seat):
     return out
 
 
-def scope(user, roster):
-    """Seats whose records this user manages (fills KPIs, approves hours)."""
+def scope(user, ctx):
+    """Seats whose records this user manages (fills KPIs, approves hours and leave)."""
+    roster = ctx["roster"]
     if user.role in ("admin", "executive"):
         return set(roster)
+    out = set()
     if user.role in LEADS and user.seat:
-        return descendants(roster, user.seat)
-    return set()
+        out |= descendants(roster, user.seat)
+    if user.seat:
+        today = datetime.date.today().isoformat()
+        for from_seat, d in (ctx.get("delegations") or {}).items():
+            if d.get("to") == user.seat and (d.get("start") or "") <= today <= (d.get("end") or "9999"):
+                out |= descendants(roster, from_seat)
+        out.discard(user.seat)
+    return out
 
 
-def can_read(user, coll, doc_id, roster):
+def _ticket_handler(user, ticket, ctx):
+    if user.role in ("admin", "executive"):
+        return True
+    kind = (ticket or {}).get("type")
+    if kind == "IT":
+        return user.role == "hr"
+    if kind == "R&D":
+        seat = ctx["roster"].get(user.seat or "", {})
+        return user.role in LEADS and seat.get("team") == "R&D"
+    return False
+
+
+def can_read(user, coll, doc_id, ctx, data=None):
     if coll in OPEN_READ:
         return True
+    if coll == "config":
+        return doc_id != "finance" or user.role in FINANCE_READ
     if coll in PERSONAL:
         if user.seat and doc_id == user.seat:
             return True
-        if user.role in (SEES_ALL if coll == "entries" else SEES_ALL_HOURS):
+        if user.role in PERSONAL[coll]:
             return True
-        return doc_id in scope(user, roster)
+        return coll != "pay" and doc_id in scope(user, ctx)
+    if coll == "finance":
+        return user.role in FINANCE_READ
+    if coll == "tickets":
+        return (data or {}).get("by") == user.id or _ticket_handler(user, data, ctx)
     return False
 
 
@@ -71,14 +117,35 @@ def _time_locked(old, new, approval):
     return False
 
 
-def can_write(user, coll, doc_id, new, old, roster, approval=None):
-    """`new` is None for a delete."""
+def _leave_locked(old, new, decisions):
+    """A leave request that has been decided cannot be changed or removed."""
+    old_r = {r.get("id"): r for r in (old or {}).get("requests") or []}
+    new_r = {r.get("id"): r for r in (new or {}).get("requests") or []}
+    return any(old_r.get(rid) != new_r.get(rid) for rid in ((decisions or {}).get("items") or {}))
+
+
+def _manages(user, doc_id, ctx, own_ok=False):
+    if user.role == "admin":
+        return True
+    if user.role == "executive":
+        return own_ok or doc_id != user.seat
+    return doc_id != user.seat and doc_id in scope(user, ctx)
+
+
+def can_write(user, coll, doc_id, new, old, ctx, related=None):
+    """`new` is None for a delete. `related` is the matching approvals/leaveapp document."""
     role = user.role
-    if coll in ("roster", "cards"):
+    if coll in ("roster", "cards", "employees", "pay", "attendance"):
         return role in ("admin", "hr")
     if coll == "projects":
         return role in ("admin", "executive", "pm", "doc_control")
-    if coll in ("config", "objectives"):
+    if coll == "tasks":
+        return role in ("admin", "executive", "pm", "doc_control", "team_leader")
+    if coll == "finance":
+        return role in ("admin", "executive", "accountant")
+    if coll == "config":
+        return role in CONFIG_WRITE.get(doc_id, set())
+    if coll == "objectives":
         return role in ("admin", "executive")
     if coll == "okpis":
         if role in ("admin", "executive"):
@@ -87,15 +154,26 @@ def can_write(user, coll, doc_id, new, old, roster, approval=None):
             return False
         changed = {k for k in set(old) | set(new) if old.get(k) != new.get(k)}
         return changed <= OKPI_OWNER_FIELDS
-    if coll in ("entries", "approvals"):
+    if coll in ("entries", "appraisals"):
+        # the top seat records its own KPI results; nobody appraises themselves
+        return _manages(user, doc_id, ctx, own_ok=(coll == "entries"))
+    if coll == "approvals":
+        return _manages(user, doc_id, ctx)
+    if coll == "leaveapp":
+        return (role == "hr" and doc_id != user.seat) or _manages(user, doc_id, ctx)
+    if coll == "time":
+        return new is not None and bool(user.seat) and doc_id == user.seat and not _time_locked(old, new, related)
+    if coll == "leave":
+        return new is not None and bool(user.seat) and doc_id == user.seat and not _leave_locked(old, new, related)
+    if coll == "delegations":
         if role == "admin":
             return True
-        if role == "executive":
-            # an executive may not approve their own hours, but the top seat records its own KPI results
-            return coll == "entries" or doc_id != user.seat
-        return role in LEADS and doc_id != user.seat and doc_id in scope(user, roster)
-    if coll == "time":
-        if new is None or not user.seat or doc_id != user.seat:
-            return False
-        return not _time_locked(old, new, approval)
+        return bool(user.seat) and doc_id == user.seat and role in LEADS | {"executive"}
+    if coll == "tickets":
+        if old is None:
+            return new is not None and new.get("by") == user.id
+        if _ticket_handler(user, old, ctx):
+            return new is None or new.get("by") == old.get("by")
+        return (new is not None and old.get("by") == user.id and new.get("by") == user.id
+                and old.get("status") == "Open" and new.get("status") == "Open")
     return False

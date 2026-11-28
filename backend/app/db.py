@@ -45,6 +45,15 @@ class Doc(Base):
     updated_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=now)
 
 
+class LoginLog(Base):
+    __tablename__ = "logins"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    email: Mapped[str] = mapped_column(String(200))
+    ok: Mapped[bool] = mapped_column(Boolean)
+    ip: Mapped[str] = mapped_column(String(60), default="")
+    at: Mapped[datetime.datetime] = mapped_column(DateTime, default=now)
+
+
 def init():
     Base.metadata.create_all(engine)
 

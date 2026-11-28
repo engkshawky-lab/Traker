@@ -5,7 +5,7 @@
   "use strict";
   var $ = function (s) { return document.querySelector(s); };
   function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
-  var COLS = ["roster", "cards", "links", "claims", "entries", "staged", "projects", "config", "time", "approvals", "objectives", "okpis"];
+  var COLS = ["roster", "cards", "links", "claims", "entries", "staged", "projects", "config", "time", "approvals", "objectives", "okpis", "employees", "pay", "attendance", "leave", "leaveapp", "tasks", "finance", "tickets", "appraisals", "delegations"];
   var me = null, subs = {}, last = {}, ready, readyP = new Promise(function (r) { ready = r; });
   var U = { list: null, roles: {}, note: "", err: "" };
 
@@ -47,7 +47,7 @@
   var user = {
     me: function () {
       return Promise.resolve({
-        id: me.seat || null, name: me.name, role: me.role, roleName: me.roleName,
+        id: me.seat || null, uid: me.uid, email: me.email, name: me.name, role: me.role, roleName: me.roleName,
         isOwner: me.role === "admin",
         canEdit: ["admin", "executive", "pm", "team_leader"].indexOf(me.role) >= 0,
         canProj: ["admin", "executive", "pm", "doc_control"].indexOf(me.role) >= 0,

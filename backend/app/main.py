@@ -115,7 +115,7 @@ def current_user(request: Request) -> User:
 
 
 def me_json(u: User):
-    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "roleName": perms.ROLES.get(u.role, u.role),
+    return {"id": u.id, "uid": u.id, "email": u.email, "name": u.name, "role": u.role, "roleName": perms.ROLES.get(u.role, u.role),
             "seat": u.seat or None, "mustChange": u.must_change}
 
 
@@ -145,13 +145,17 @@ async def login(request: Request, response: Response):
     key = email + "|" + (request.client.host if request.client else "")
     if throttled(key):
         raise HTTPException(429, "Too many attempts. Try again in 10 minutes.")
+    ip = request.client.host if request.client else ""
     with Session() as s:
         u = s.query(User).filter(User.email == email).first()
-        if not u or not u.active or not check_pw(str(data.get("password", "")), u.password_hash):
+        ok = bool(u and u.active and check_pw(str(data.get("password", "")), u.password_hash))
+        s.add(db.LoginLog(email=email[:200], ok=ok, ip=ip[:60]))
+        if ok:
+            u.last_login = db.now()
+        s.commit()
+        if not ok:
             _fails.setdefault(key, []).append(time.time())
             raise HTTPException(401, "Wrong email or password")
-        u.last_login = db.now()
-        s.commit()
     _fails.pop(key, None)
     set_cookie(request, response, u)
     return me_json(u)
@@ -190,12 +194,19 @@ def state(u: User = Depends(current_user)):
     if u.must_change:
         raise HTTPException(403, "Change your password first")
     with Session() as s:
-        roster = db.load_collection(s, "roster")
+        ctx = load_ctx(s)
         out = {}
         for coll in perms.COLLECTIONS:
-            docs = roster if coll == "roster" else db.load_collection(s, coll)
-            out[coll] = {k: v for k, v in docs.items() if perms.can_read(u, coll, k, roster)}
+            docs = ctx[coll] if coll in ctx else db.load_collection(s, coll)
+            out[coll] = {k: v for k, v in docs.items() if perms.can_read(u, coll, k, ctx, v)}
     return {"me": me_json(u), "data": out}
+
+
+RELATED = {"time": "approvals", "leave": "leaveapp"}
+
+
+def load_ctx(s):
+    return {"roster": db.load_collection(s, "roster"), "delegations": db.load_collection(s, "delegations")}
 
 
 def check_target(coll, doc_id):
@@ -210,10 +221,9 @@ async def put_doc(coll: str, doc_id: str, request: Request, u: User = Depends(cu
         raise HTTPException(403, "Change your password first")
     new = await body_json(request)
     with Session() as s:
-        roster = db.load_collection(s, "roster")
         old = db.get_doc(s, coll, doc_id)
-        approval = db.get_doc(s, "approvals", doc_id) if coll == "time" else None
-        if not perms.can_write(u, coll, doc_id, new, old, roster, approval):
+        related = db.get_doc(s, RELATED[coll], doc_id) if coll in RELATED else None
+        if not perms.can_write(u, coll, doc_id, new, old, load_ctx(s), related):
             raise HTTPException(403, "Your role does not allow this change")
         db.put_doc(s, coll, doc_id, new, u.id)
         s.commit()
@@ -224,11 +234,10 @@ async def put_doc(coll: str, doc_id: str, request: Request, u: User = Depends(cu
 def delete_doc(coll: str, doc_id: str, u: User = Depends(current_user)):
     check_target(coll, doc_id)
     with Session() as s:
-        roster = db.load_collection(s, "roster")
         old = db.get_doc(s, coll, doc_id)
         if old is None:
             return {"ok": True}
-        if u.must_change or not perms.can_write(u, coll, doc_id, None, old, roster):
+        if u.must_change or not perms.can_write(u, coll, doc_id, None, old, load_ctx(s)):
             raise HTTPException(403, "Your role does not allow this change")
         s.delete(s.get(Doc, (coll, doc_id)))
         s.commit()
@@ -316,6 +325,15 @@ async def update_user(uid: int, request: Request, actor: User = Depends(user_adm
         s.commit()
         out["user"] = user_json(x)
         return out
+
+
+@app.get("/api/logins")
+def logins(u: User = Depends(current_user)):
+    if u.role != "admin":
+        raise HTTPException(403, "Only an Admin can see sign-in activity")
+    with Session() as s:
+        rows = s.query(db.LoginLog).order_by(db.LoginLog.id.desc()).limit(200)
+        return {"logins": [{"email": r.email, "ok": r.ok, "ip": r.ip, "at": r.at.isoformat()} for r in rows]}
 
 
 @app.get("/api/health")

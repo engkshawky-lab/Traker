@@ -127,3 +127,57 @@ def test_user_management():
     assert admin.patch(f"/api/users/{uid}", json={"active": False}, headers=H).status_code == 200
     assert new.get("/api/state").status_code == 401
     assert "password_hash" not in json.dumps(admin.get("/api/users").json())
+
+
+def test_hr_finance_and_self_service_rules():
+    hr, gm, leader, eng1, eng2 = (client(e) for e in ("hr@demo.example", "gm@demo.example", "leader@demo.example", "engineer1@demo.example", "engineer2@demo.example"))
+    # pay: HR writes; the person and HR read; colleagues and the team leader do not
+    assert put(eng1, "pay", "arc-01", {"salary": 99999}).status_code == 403
+    assert put(hr, "pay", "arc-01", {"salary": 15000, "hourly": 85}).status_code == 200
+    assert "arc-01" in eng1.get("/api/state").json()["data"]["pay"]
+    assert "arc-01" not in eng2.get("/api/state").json()["data"]["pay"]
+    assert "arc-01" not in leader.get("/api/state").json()["data"]["pay"]
+    # finance: engineers neither read nor write budgets, invoices or rates
+    assert put(gm, "finance", "p1", {"budget": 100000, "invoices": []}).status_code == 200
+    assert put(gm, "config", "finance", {"rates": {"Seniors": 120}}).status_code == 200
+    assert put(eng1, "finance", "p1", {"budget": 1}).status_code == 403
+    data = eng1.get("/api/state").json()["data"]
+    assert data["finance"] == {} and "finance" not in data["config"]
+    assert put(hr, "config", "main", {"cPenalty": 0}).status_code == 403
+    assert put(hr, "config", "org", {"leaveDays": 21}).status_code == 200
+    # leave: own requests only, the leader decides, a decided request is locked
+    req = {"requests": [{"id": "r1", "type": "Annual leave", "from": "2027-02-01", "to": "2027-02-02", "days": 2}]}
+    assert put(eng2, "leave", "arc-01", req).status_code == 403
+    assert put(eng1, "leave", "arc-01", req).status_code == 200
+    assert put(eng1, "leaveapp", "arc-01", {"items": {"r1": {"status": "approved"}}}).status_code == 403
+    assert put(leader, "leaveapp", "arc-01", {"items": {"r1": {"status": "approved"}}}).status_code == 200
+    req["requests"][0]["days"] = 20
+    assert put(eng1, "leave", "arc-01", req).status_code == 403
+    # appraisals follow the reporting line
+    ap = {"periods": {"2027-H1": {"scores": {"Quality of work": 4}}}}
+    assert put(eng1, "appraisals", "arc-01", ap).status_code == 403
+    assert put(leader, "appraisals", "arc-01", ap).status_code == 200
+    assert put(leader, "appraisals", "arc-lead", ap).status_code == 403
+
+
+def test_tickets_and_delegation():
+    hr, leader, other, eng1, eng2 = (client(e) for e in ("hr@demo.example", "leader@demo.example", "str-leader@demo.example", "engineer1@demo.example", "engineer2@demo.example"))
+    uid = eng1.get("/api/me").json()["id"]
+    ticket = {"type": "IT", "title": "Laptop", "status": "Open", "by": uid, "byName": "x", "replies": []}
+    assert put(eng1, "tickets", "t1", dict(ticket, by=uid + 99)).status_code == 403  # cannot raise as someone else
+    assert put(eng1, "tickets", "t1", ticket).status_code == 200
+    assert "t1" not in eng2.get("/api/state").json()["data"]["tickets"]
+    assert "t1" in hr.get("/api/state").json()["data"]["tickets"]
+    assert put(eng1, "tickets", "t1", dict(ticket, status="Closed")).status_code == 403  # only a handler changes status
+    assert put(hr, "tickets", "t1", dict(ticket, status="Resolved")).status_code == 200
+    # delegation: the structural leader gains the architecture team only while the delegation is in force
+    entry = {"seat": "arc-02", "periods": {}}
+    assert put(other, "entries", "arc-02", entry).status_code == 403
+    assert put(eng1, "delegations", "arc-lead", {"to": "arc-01", "start": "2000-01-01", "end": "2999-01-01"}).status_code == 403
+    assert put(leader, "delegations", "arc-lead", {"to": "str-lead", "start": "2000-01-01", "end": "2999-01-01"}).status_code == 200
+    assert put(other, "entries", "arc-02", entry).status_code == 200
+    assert put(leader, "delegations", "arc-lead", {"to": "str-lead", "start": "2000-01-01", "end": "2000-01-02"}).status_code == 200
+    assert put(other, "entries", "arc-02", entry).status_code == 403
+    # sign-in log is for admins
+    assert hr.get("/api/logins").status_code == 403
+    assert client("admin@test.example", "admin-password-1").get("/api/logins").status_code == 200

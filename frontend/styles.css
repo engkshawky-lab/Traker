@@ -136,3 +136,18 @@ table.ts td:first-child,table.ts th:first-child{text-align:left;min-width:150px;
 .gatebox label.f{display:flex;flex-direction:column;gap:4px}
 .gatebox input{width:100%}
 .gatehint{color:var(--muted);font-size:13px;margin:12px 0 0;text-align:center}
+
+/* side navigation */
+.navh{display:none}
+nav.tabs{flex-wrap:nowrap;overflow-x:auto}
+nav.tabs a{white-space:nowrap}
+@media (min-width:1000px){
+  .wrap{max-width:1400px;display:grid;grid-template-columns:210px minmax(0,1fr);column-gap:28px;align-items:start}
+  header.bar{grid-column:1/-1}
+  nav.tabs{grid-column:1;grid-row:2/span 40;flex-direction:column;flex-wrap:nowrap;gap:0;border-bottom:0;border-right:1px solid var(--line);margin-top:18px;position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto;padding-bottom:16px}
+  nav.tabs a{padding:6px 12px;border-bottom:0;border-left:3px solid transparent;margin:0;text-transform:none;letter-spacing:0;font:400 14px var(--sans);white-space:normal}
+  nav.tabs a[aria-current=page]{border-left-color:var(--accent);background:var(--accent-soft);font-weight:500}
+  .navh{display:block;font:600 11px var(--cond);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);padding:14px 12px 4px}
+  .navh:first-child{padding-top:0}
+  #notes,#view{grid-column:2;min-width:0}
+}

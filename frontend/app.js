@@ -1,7 +1,7 @@
 (function(){
 "use strict";
 var FIRST="2026-11";
-var COLS=["roster","cards","links","claims","entries","staged","projects","config","time","approvals","objectives","okpis"];
+var COLS=["roster","cards","links","claims","entries","staged","projects","config","time","approvals","objectives","okpis","employees","pay","attendance","leave","leaveapp","tasks","finance","tickets","appraisals","delegations"];
 /* links (seat = person id), claims and staged are filled by api.js; they exist only for compatibility. */
 var $=function(s){return document.querySelector(s)};
 function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
@@ -12,7 +12,7 @@ function plabel(p){return MON[+p.slice(5)-1]+" "+p.slice(0,4)}
 function clone(o){return JSON.parse(JSON.stringify(o||{}))}
 
 var S={db:null,user:null,ready:false,me:{id:null,isOwner:false,canEdit:false,name:""},
-  roster:{},cards:{},links:{},claims:{},entries:{},staged:{},projects:{},config:{},time:{},approvals:{},objectives:{},okpis:{},oedit:null,week:"",psel:null,pedit:null,ptab:"overview",dedit:null,tsel:null,tform:null,otform:null,loaded:{},slow:false,err:"",fresh:0,
+  roster:{},cards:{},links:{},claims:{},entries:{},staged:{},projects:{},config:{},time:{},approvals:{},objectives:{},okpis:{},employees:{},pay:{},attendance:{},leave:{},leaveapp:{},tasks:{},finance:{},tickets:{},appraisals:{},delegations:{},oedit:null,week:"",psel:null,pedit:null,ptab:"overview",dedit:null,tsel:null,tform:null,otform:null,loaded:{},slow:false,err:"",fresh:0,
   period:curPeriod(),viewAs:null,tab:"",sel:null,filter:"",draft:{},draftKey:"",dirty:false,pending:false,
   names:{},namesKey:"",assign:null,moved:{}};
 
@@ -97,9 +97,10 @@ function render(){
   if(c.eff==="leader"||(c.eff==="management"&&c.seat&&descendants(c.seatId).length))tabs.push(["team","My team"]);
   if(c.eff==="management")tabs.push(["company","Company"]);
   if(S.me.canUsers)tabs.push(["access","Users"]);
+  if(window.MOD)tabs=window.MOD.nav(tabs,c);
   if(S.want&&S.want!==S.tab&&tabs.some(function(t){return t[0]===S.want}))S.tab=S.want;
   if(!tabs.some(function(t){return t[0]===S.tab}))S.tab=tabs[0][0];
-  $("#tabs").innerHTML=tabs.map(function(t){return '<a href="#'+t[0]+'"'+(t[0]===S.tab?' aria-current="page"':'')+'>'+t[1]+'</a>'}).join("");
+  $("#tabs").innerHTML=window.MOD?window.MOD.navHtml(tabs,S.tab):tabs.map(function(t){return '<a href="#'+t[0]+'"'+(t[0]===S.tab?' aria-current="page"':'')+'>'+t[1]+'</a>'}).join("");
   var who="";
   if(c.preview&&c.seat)who+='<span>Previewing <b>'+esc(c.seat.name)+'</b></span>';
   who=window.TR.whoHtml()+who;
@@ -123,6 +124,7 @@ function render(){
   else if(S.tab==="hours")v.innerHTML=viewHours(c);
   else if(S.tab==="projects")v.innerHTML=viewProjects(c);
   else if(S.tab==="objectives")v.innerHTML=viewObjectives(c);
+  else if(window.MOD&&window.MOD.has(S.tab))v.innerHTML=window.MOD.view(S.tab,c);
   else if(S.tab==="company")v.innerHTML=viewCompany(c);
   else v.innerHTML=window.TR.usersHtml();
 }
@@ -247,7 +249,7 @@ function onProject(pr,id){return (pr.members||[]).indexOf(id)>=0||pr.pm===id}
 /* A drawing coded C counts against the department's team leader and every member of that department on the project.
    A BIM issue counts against everyone on the project, the project manager and the COO. */
 function penalties(seat,p){var out=[],g=cfg();projects().forEach(function(pr){var mem=(pr.members||[]).indexOf(seat.id)>=0;
-  (pr.deliverables||[]).forEach(function(d){if(d.code==="C"&&String(d.codeDate||"").slice(0,7)===p&&d.dept===seat.team&&(mem||seat.role==="leader"))out.push({t:"C code",pts:g.c,what:d.name,proj:pr.name})});
+  (pr.deliverables||[]).forEach(function(d){if(isBad(d.code)&&String(d.codeDate||"").slice(0,7)===p&&d.dept===seat.team&&(mem||seat.role==="leader"))out.push({t:"Code "+d.code,pts:g.c,what:d.name,proj:pr.name})});
   (pr.issues||[]).forEach(function(i){if(String(i.date||"").slice(0,7)===p&&(mem||pr.pm===seat.id||seat.id==="coo"))out.push({t:"BIM issue",pts:g.b,what:i.note,proj:pr.name})})});return out}
 function score(seat,vals,p){var r=rawScore(seat,vals,p);if(r==null)return null;var t=0;penalties(seat,p).forEach(function(x){t+=x.pts});return Math.max(0,r-t)}
 function penNote(seat){var l=penalties(seat,S.period),t=0;l.forEach(function(x){t+=x.pts});return l.length?'<div class="sub" style="color:var(--bad)">−'+t+' pts · '+l.length+' quality deduction'+(l.length>1?"s":"")+'</div>':""}
@@ -304,7 +306,7 @@ function viewHours(c){
     else h+='<div class="form"><label class="f"><span class="lbl">Date</span><select id="tf-date">'+ds.map(function(d,i){return opt(d,f.date,DAYS[i]+", "+wkDay(S.week,i).getDate()+" "+MON[wkDay(S.week,i).getMonth()])}).join("")+'</select></label>'
       +'<label class="f"><span class="lbl">Project *</span><select id="tf-p">'+opt("",f.p,"Select project")+prs.map(function(p){return opt(p.id,f.p,(p.code?p.code+" · ":"")+p.name)}).join("")+'</select></label>'
       +'<label class="f"><span class="lbl">Task category *</span><select id="tf-cat">'+opt("",f.cat,"Select category")+cats().map(function(x){return opt(x,f.cat)}).join("")+'</select></label>'
-      +'<label class="f"><span class="lbl">Task *</span><input type="text" id="tf-task" maxlength="120" value="'+esc(f.task)+'"></label>'
+      +'<label class="f"><span class="lbl">Task *</span><input type="text" id="tf-task" maxlength="120" list="tf-tasks" value="'+esc(f.task)+'"><datalist id="tf-tasks">'+(((S.config.tasks||{}).templates)||[]).map(function(x){return '<option value="'+esc(x.name)+'">'+esc((x.code?x.code+" · ":"")+(x.cat||""))+'</option>'}).join("")+'</datalist></label>'
       +'<label class="f"><span class="lbl">Start time</span><input type="time" id="tf-start" value="'+esc(f.start)+'"></label>'
       +'<label class="f"><span class="lbl">End time</span><input type="time" id="tf-end" value="'+esc(f.end)+'"></label>'
       +'<label class="f"><span class="lbl">Hours *</span><input type="number" id="tf-h" min="0" max="24" step="0.25" placeholder="8" value="'+esc(f.h)+'"></label>'
@@ -405,7 +407,7 @@ var CATS=["Team leaders","Seniors","Juniors and mid-level","R&D"];
 function canManage(c,pr){return !c.preview&&!!S.db&&!!S.me.canProj}
 function budgetCells(pr){var u=used(pr.id),b=+pr.hours||0,left=b-u.charged,pct=b?u.charged/b*100:0,cls=pct>=100?"bad":pct>=80?"warn":"good";
   return {u:u,left:left,meter:'<div class="meter"><i><b class="'+cls+'" style="width:'+Math.min(100,Math.round(pct))+'%"></b></i><span>'+hrs(left)+' h</span></div>'}}
-function delivStats(pr){var d=pr.deliverables||[],done=d.filter(function(x){return x.status==="Issued"}).length,next=d.filter(function(x){return x.status!=="Issued"&&x.due}).map(function(x){return x.due}).sort()[0],cc=d.filter(function(x){return x.code==="C"}).length;return {n:d.length,done:done,next:next,c:cc}}
+function delivStats(pr){var d=pr.deliverables||[],done=d.filter(function(x){return x.status==="Issued"}).length,next=d.filter(function(x){return x.status!=="Issued"&&x.due}).map(function(x){return x.due}).sort()[0],cc=d.filter(function(x){return isBad(x.code)}).length;return {n:d.length,done:done,next:next,c:cc}}
 
 function viewProjects(c){
   if(S.pedit)return projForm(c);
@@ -414,12 +416,12 @@ function viewProjects(c){
   var h='<section class="sheet"><h2>Projects<span class="sp"></span>'+(canManage(c,null)?'<button class="btn sm pri" data-pnew="1">New project</button>':"")+'</h2>';
   if(!list.length)h+='<div class="empty">'+(canManage(c,null)?"No projects yet. Create the first one to assign the team, hours and deliverables.":"You are not assigned to a project yet.")+'</div>';
   else h+='<div class="scroll"><table><thead><tr><th>Project</th><th>Project manager</th><th>Deliverables</th><th>Next due</th>'+(wide?'<th class="num">Budget</th><th class="num">Charged</th><th>Hours left</th>':"")+'<th></th></tr></thead><tbody>'+list.map(function(pr){var ds=delivStats(pr),pm=S.roster[pr.pm],b=budgetCells(pr);
-    return '<tr class="'+(S.psel===pr.id?"sel":"")+(pr.status==="closed"?" vac":"")+'"><td><b>'+esc(pr.name)+'</b><span class="t2"><span class="mono">'+esc(pr.code||"")+'</span> '+esc((pr.depts||[]).join(", "))+(pr.status==="closed"?" · closed":"")+'</span></td><td>'+esc(pm?pm.name:"—")+'</td><td>'+ds.done+' / '+ds.n+(ds.c?' <span class="chip bad">'+ds.c+' C</span>':"")+'</td><td class="mono">'+esc(ds.next||"—")+'</td>'
+    return '<tr class="'+(S.psel===pr.id?"sel":"")+(pr.status==="closed"?" vac":"")+'"><td><b>'+esc(pr.name)+'</b><span class="t2"><span class="mono">'+esc(pr.code||"")+'</span> '+esc((pr.depts||[]).join(", "))+(pr.status==="closed"?" · closed":"")+'</span></td><td>'+esc(pm?pm.name:"—")+'</td><td>'+ds.done+' / '+ds.n+(ds.c?' <span class="chip bad">'+ds.c+' coded '+esc(badCodes().join("/"))+'</span>':"")+'</td><td class="mono">'+esc(ds.next||"—")+'</td>'
       +(wide?'<td class="num">'+hrs(+pr.hours||0)+'</td><td class="num">'+hrs(b.u.charged)+'</td><td>'+b.meter+'</td>':"")+'<td><button class="btn sm" data-popen="'+esc(pr.id)+'">Open</button></td></tr>'}).join("")+'</tbody></table></div>';
   h+='</section>';
   var pr=S.psel&&S.projects[S.psel];if(pr)h+=projDetail(c,pr,wide);
   if(c.eff==="management"){var g=cfg(),ro=canManage(c,null)?"":" disabled";
-    h+='<section class="sheet"><h2>Rules</h2><div class="form"><label class="f"><span class="lbl">Points off per C-coded drawing</span><input type="number" min="0" step="0.5" id="cf-c" value="'+g.c+'"'+ro+'></label><label class="f"><span class="lbl">Points off per BIM issue</span><input type="number" min="0" step="0.5" id="cf-b" value="'+g.b+'"'+ro+'></label><label class="f"><span class="lbl">Standard working week (hours)</span><input type="number" min="1" step="1" id="cf-w" value="'+g.wh+'"'+ro+'></label><label class="f full"><span class="lbl">Timesheet task categories (comma separated)</span><input type="text" id="cf-cat" maxlength="600" value="'+esc(cats().join(", "))+'"'+ro+'></label><div style="align-self:end">'+(ro?"":'<button class="btn" data-csave="1">Save rules</button>')+'</div>'
+    h+='<section class="sheet"><h2>Rules</h2><div class="form"><label class="f"><span class="lbl">Points off per penalised drawing</span><input type="number" min="0" step="0.5" id="cf-c" value="'+g.c+'"'+ro+'></label><label class="f"><span class="lbl">Points off per BIM issue</span><input type="number" min="0" step="0.5" id="cf-b" value="'+g.b+'"'+ro+'></label><label class="f"><span class="lbl">Standard working week (hours)</span><input type="number" min="1" step="1" id="cf-w" value="'+g.wh+'"'+ro+'></label><label class="f"><span class="lbl">Review codes that take points off (comma separated; codes are A, B, C, D, Rejected)</span><input type="text" id="cf-codes" maxlength="60" value="'+esc(badCodes().join(", "))+'"'+ro+'></label><label class="f full"><span class="lbl">Timesheet task categories (comma separated)</span><input type="text" id="cf-cat" maxlength="600" value="'+esc(cats().join(", "))+'"'+ro+'></label><div style="align-self:end">'+(ro?"":'<button class="btn" data-csave="1">Save rules</button>')+'</div>'
      +'<p class="full" style="margin:0;color:var(--muted);font-size:13px">Points come off the monthly target attainment. A C-coded drawing counts against the department’s team leader and every member of that department on the project. A BIM issue counts against everyone on the project, the project manager and the COO.</p></div></section>'}
   return h}
 
@@ -459,7 +461,7 @@ function projForm(c){
     h+='<div class="full"><span class="lbl">'+ct+'</span><div class="cks">'+m.map(function(s){return '<label class="ck"><input type="checkbox" data-pm="'+esc(s.id)+'"'+((p.members||[]).indexOf(s.id)>=0?" checked":"")+'>'+esc(s.name)+(ct==="R&D"?"":' <span class="t2" style="display:inline">'+esc(s.team)+'</span>')+'</label>'}).join("")+'</div></div>'});
   h+='<label class="f"><span class="lbl">Status</span><select id="pf-status"><option value="active"'+(p.status!=="closed"?" selected":"")+'>Active</option><option value="closed"'+(p.status==="closed"?" selected":"")+'>Closed</option></select></label></div>';
   h+='<h2 style="font:600 13px var(--cond);letter-spacing:.08em;text-transform:uppercase;margin:0;padding:10px 16px;border-block:1px solid var(--line);color:var(--muted)">Deliverables and drawings</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Department</th><th>Due date</th><th>Status</th><th>Review code</th><th>Code date</th><th></th></tr></thead><tbody>'
-   +(p.deliverables||[]).map(function(d,i){return '<tr><td><input class="rowin" type="text" maxlength="140" data-di="'+i+'" data-df="name" value="'+esc(d.name||"")+'" aria-label="Deliverable name"></td><td><select data-di="'+i+'" data-df="dept" aria-label="Department">'+sel(d.dept,[""].concat(tn))+'</select></td><td><input type="date" data-di="'+i+'" data-df="due" value="'+esc(d.due||"")+'" aria-label="Due date"></td><td><select data-di="'+i+'" data-df="status" aria-label="Status">'+sel(d.status||"Planned",["Planned","In progress","Issued"])+'</select></td><td><select data-di="'+i+'" data-df="code" aria-label="Review code">'+sel(d.code,["","A","B","C","D"])+'</select></td><td><input type="date" data-di="'+i+'" data-df="codeDate" value="'+esc(d.codeDate||"")+'" aria-label="Code date"></td><td><button class="btn sm" data-prem="deliverables" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
+   +(p.deliverables||[]).map(function(d,i){return '<tr><td><input class="rowin" type="text" maxlength="140" data-di="'+i+'" data-df="name" value="'+esc(d.name||"")+'" aria-label="Deliverable name"></td><td><select data-di="'+i+'" data-df="dept" aria-label="Department">'+sel(d.dept,[""].concat(tn))+'</select></td><td><input type="date" data-di="'+i+'" data-df="due" value="'+esc(d.due||"")+'" aria-label="Due date"></td><td><select data-di="'+i+'" data-df="status" aria-label="Status">'+sel(d.status||"Planned",["Planned","In progress","Issued"])+'</select></td><td><select data-di="'+i+'" data-df="code" aria-label="Review code">'+sel(d.code,[""].concat(CODES))+'</select></td><td><input type="date" data-di="'+i+'" data-df="codeDate" value="'+esc(d.codeDate||"")+'" aria-label="Code date"></td><td><button class="btn sm" data-prem="deliverables" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
    +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="deliverables">Add deliverable</button> <span class="hint" style="color:var(--muted);font-size:13px">A drawing coded C takes points off the department’s team leader and team for the month of the code date.</span></div>';
   h+='<h2 style="font:600 13px var(--cond);letter-spacing:.08em;text-transform:uppercase;margin:0;padding:10px 16px;border-block:1px solid var(--line);color:var(--muted)">BIM issues</h2><div class="scroll"><table><thead><tr><th>Date</th><th>What happened</th><th></th></tr></thead><tbody>'
    +(p.issues||[]).map(function(x,i){return '<tr><td><input type="date" data-ii="'+i+'" data-if="date" value="'+esc(x.date||"")+'" aria-label="Issue date"></td><td><input class="rowin" type="text" maxlength="240" data-ii="'+i+'" data-if="note" value="'+esc(x.note||"")+'" aria-label="Issue description"></td><td><button class="btn sm" data-prem="issues" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
@@ -499,7 +501,7 @@ function projClick(t,d){
   if(d.pcancel){S.pedit=null;render();return true}
   if(d.csave){var cc=Math.max(0,+$("#cf-c").value||0),bb=Math.max(0,+$("#cf-b").value||0),ww=Math.max(1,+$("#cf-w").value||40);
     var ct=$("#cf-cat").value.split(",").map(function(x){return x.trim()}).filter(Boolean).slice(0,30);
-    write(function(){return S.db.doc("config/main").set({cPenalty:cc,bimPenalty:bb,weekHours:ww,categories:ct})},"Rules saved.");return true}
+    write(function(){return S.db.doc("config/main").set({cPenalty:cc,bimPenalty:bb,weekHours:ww,categories:ct,penaltyCodes:$("#cf-codes").value.split(",").map(function(x){x=x.trim();return CODES.filter(function(c){return c.toLowerCase()===x.toLowerCase()})[0]}).filter(Boolean)})},"Rules saved.");return true}
   return false}
 function projInput(t){
   if(timeInput(t))return true;
@@ -508,26 +510,29 @@ function projInput(t){
 
 
 /* ----- project tabs: deliverables and code tracker, hours breakdown ----- */
-var CODES=["A","B","C","D"];
+var CODES=["A","B","C","D","Rejected"];
+/* Review codes that take KPI points off; set under Projects, Rules. */
+function badCodes(){var c=S.config.main&&S.config.main.penaltyCodes;return c&&c.length?c:["C"]}
+function isBad(code){return badCodes().indexOf(code)>=0}
 function ptabs(pr){var cur=S.ptab||"overview";return '<nav class="tabs" style="margin:0;padding:0 8px" aria-label="Project sections">'+[["overview","Overview"],["deliv","Deliverables and code tracker"],["hours","Hours breakdown"]].map(function(x){return '<a href="#projects" data-ptab="'+x[0]+'"'+(x[0]===cur?' aria-current="page"':"")+'>'+x[1]+'</a>'}).join("")+'</nav>'}
 /* Who a C code on this deliverable counts against: the department's team leader and that department's members on the project. */
 function hitBy(pr,d){return seats().filter(function(s){return !s.vacant&&s.team===d.dept&&((pr.members||[]).indexOf(s.id)>=0||s.role==="leader")})}
 /* Figures the KPI cards can use: first-time-right = reviewed drawings coded A or B; on time = issued on or before the due date. */
 function delivKpi(team,period,onlyProject){var r={coded:0,ok:0,c:0,issued:0,ontime:0};
   projects().forEach(function(pr){if(onlyProject&&pr.id!==onlyProject)return;(pr.deliverables||[]).forEach(function(d){if(team&&d.dept!==team)return;
-    if(d.code&&(!period||String(d.codeDate||"").slice(0,7)===period)){r.coded++;if(d.code==="A"||d.code==="B")r.ok++;if(d.code==="C")r.c++}
+    if(d.code&&(!period||String(d.codeDate||"").slice(0,7)===period)){r.coded++;if(d.code==="A"||d.code==="B")r.ok++;if(isBad(d.code))r.c++}
     if(d.status==="Issued"&&d.issued&&(!period||String(d.issued).slice(0,7)===period)){r.issued++;if(!d.due||d.issued<=d.due)r.ontime++}})});
   r.ftr=r.coded?Math.round(r.ok/r.coded*100):null;r.ot=r.issued?Math.round(r.ontime/r.issued*100):null;return r}
 function kpiHint(seat,k){var n=String(k.name||"").toLowerCase(),s;
   if(n.indexOf("first-time-right")>=0){s=delivKpi(seat.team,S.period);if(s.coded)return '<p><b>From project deliverables:</b> '+s.ftr+'% first-time-right ('+s.ok+' of '+s.coded+' drawings reviewed in '+esc(plabel(S.period))+' coded A or B'+(s.c?", "+s.c+" coded C":"")+').</p>'}
   if(n.indexOf("on time")>=0){s=delivKpi(seat.team,S.period);if(s.issued)return '<p><b>From project deliverables:</b> '+s.ot+'% on time ('+s.ontime+' of '+s.issued+' deliverables issued in '+esc(plabel(S.period))+' met their due date).</p>'}
   return ""}
-function codeChip(d){return d.code?'<span class="chip '+(d.code==="C"||d.code==="D"?"bad":d.code==="A"?"good":"warn")+'">'+esc(d.code)+'</span>':'<span class="chip">Not reviewed</span>'}
+function codeChip(d){return d.code?'<span class="chip '+(isBad(d.code)||d.code==="D"||d.code==="Rejected"?"bad":d.code==="A"?"good":"warn")+'">'+esc(d.code)+'</span>':'<span class="chip">Not reviewed</span>'}
 function delivTab(c,pr){
   var ds=pr.deliverables||[],can=canManage(c,pr),today=iso(new Date()),g=cfg(),tn=teamNames();
   var late=ds.filter(function(d){return d.status!=="Issued"&&d.due&&d.due<today}).length,issued=ds.filter(function(d){return d.status==="Issued"}).length;
   var h='<div class="tiles"><div><span class="lbl">Deliverables</span><div class="big">'+ds.length+'</div></div><div><span class="lbl">Issued</span><div class="big">'+issued+' / '+ds.length+'</div></div><div><span class="lbl">Late</span><div class="big" style="color:var(--'+(late?"bad":"ink")+')">'+late+'</div></div><div><span class="lbl">Review codes</span><div class="chips">'
-    +CODES.map(function(x){var n=ds.filter(function(d){return d.code===x}).length;return '<span class="chip '+(n&&(x==="C"||x==="D")?"bad":"")+'">'+x+' · '+n+'</span>'}).join("")+'<span class="chip">None · '+ds.filter(function(d){return !d.code}).length+'</span></div></div></div>';
+    +CODES.map(function(x){var n=ds.filter(function(d){return d.code===x}).length;return '<span class="chip '+(n&&(isBad(x)||x==="D"||x==="Rejected")?"bad":"")+'">'+x+' · '+n+'</span>'}).join("")+'<span class="chip">None · '+ds.filter(function(d){return !d.code}).length+'</span></div></div></div>';
   function sel(v,opts){return opts.map(function(o){return '<option'+(o===(v||"")?" selected":"")+'>'+esc(o)+'</option>'}).join("")}
   h+='<div class="scroll"><table><thead><tr><th>Deliverable / drawing</th><th>Department</th><th>Due</th><th>Issued</th><th>Status</th><th>Code</th><th>KPI effect</th><th></th></tr></thead><tbody>';
   if(!ds.length)h+='<tr><td colspan="8" style="color:var(--muted)">No deliverables yet.'+(can?" Add the first one below.":"")+'</td></tr>';
@@ -541,10 +546,10 @@ function delivTab(c,pr){
       +'<label class="f"><span class="lbl">Revision</span><input type="text" id="de-rev" maxlength="10" placeholder="R00" value="'+esc(d.rev||"")+'"></label>'
       +'<label class="f"><span class="lbl">Review code</span><select id="de-code">'+sel(d.code,[""].concat(CODES))+'</select></label>'
       +'<label class="f"><span class="lbl">Code date</span><input type="date" id="de-codeDate" value="'+esc(d.codeDate||"")+'"></label>'
-      +'<div class="full"><button class="btn pri" data-dsave="'+i+'">Save</button> <button class="btn" data-dedit="">Cancel</button> <button class="btn" data-drem="'+i+'">Remove</button> <span style="color:var(--muted);font-size:13px">Code C takes '+g.c+' points off the department’s team leader and team for the month of the code date.</span></div></div></td></tr>';return}
-    var lateRow=d.status!=="Issued"&&d.due&&d.due<today,missed=d.status==="Issued"&&d.due&&d.issued&&d.issued>d.due,hit=d.code==="C"?hitBy(pr,d):[];
+      +'<div class="full"><button class="btn pri" data-dsave="'+i+'">Save</button> <button class="btn" data-dedit="">Cancel</button> <button class="btn" data-drem="'+i+'">Remove</button> <span style="color:var(--muted);font-size:13px">Code '+esc(badCodes().join(" or "))+' takes '+g.c+' points off the department’s team leader and team for the month of the code date.</span></div></div></td></tr>';return}
+    var lateRow=d.status!=="Issued"&&d.due&&d.due<today,missed=d.status==="Issued"&&d.due&&d.issued&&d.issued>d.due,hit=isBad(d.code)?hitBy(pr,d):[];
     h+='<tr><td><b>'+esc(d.name)+'</b>'+(d.rev?'<span class="t2 mono">'+esc(d.rev)+'</span>':"")+'</td><td>'+esc(d.dept||"—")+'</td><td class="mono"'+(lateRow?' style="color:var(--bad)"':"")+'>'+esc(d.due||"—")+(lateRow?" · late":"")+'</td><td class="mono"'+(missed?' style="color:var(--bad)"':"")+'>'+esc(d.issued||"—")+(missed?" · after due":"")+'</td><td>'+esc(d.status||"Planned")+'</td><td>'+codeChip(d)+(d.codeDate?'<span class="t2 mono">'+esc(d.codeDate)+'</span>':"")+'</td>'
-      +'<td>'+(hit.length?'<span style="color:var(--bad)">−'+g.c+' pts each</span><span class="t2">'+esc(hit.map(function(s){return s.name}).join(", "))+' · '+esc(plabel(String(d.codeDate).slice(0,7)))+'</span>':d.code==="C"?'<span class="t2">No one in '+esc(d.dept||"this department")+' is on the project</span>':"—")+'</td><td>'+(can?'<button class="btn sm" data-dedit="'+i+'">Update</button>':"")+'</td></tr>'});
+      +'<td>'+(hit.length?'<span style="color:var(--bad)">−'+g.c+' pts each</span><span class="t2">'+esc(hit.map(function(s){return s.name}).join(", "))+' · '+esc(plabel(String(d.codeDate).slice(0,7)))+'</span>':isBad(d.code)?'<span class="t2">No one in '+esc(d.dept||"this department")+' is on the project</span>':"—")+'</td><td>'+(can?'<button class="btn sm" data-dedit="'+i+'">Update</button>':"")+'</td></tr>'});
   h+='</tbody></table></div>';
   if(can&&S.dedit==null)h+='<div class="actions"><button class="btn pri" data-dadd="1">Add deliverable</button><span class="hint">Record each drawing’s due date, issue date and the reviewer’s code here.</span></div>';
   var depts=[];ds.forEach(function(d){if(d.dept&&depts.indexOf(d.dept)<0)depts.push(d.dept)});
@@ -578,7 +583,7 @@ function delivClick(t,d){
     var today=iso(new Date()),v={name:name,dept:$("#de-dept").value,due:$("#de-due").value,status:$("#de-status").value,issued:$("#de-issued").value,rev:$("#de-rev").value.trim(),code:$("#de-code").value,codeDate:$("#de-codeDate").value};
     if(v.status==="Issued"&&!v.issued)v.issued=today;if(v.status!=="Issued")v.issued="";
     if(v.code&&!v.codeDate)v.codeDate=today;if(!v.code)v.codeDate="";
-    saveDeliv(pr,function(a){a[i]=v},v.code==="C"?"Saved. The C code is deducted from "+(v.dept||"the department")+"’s KPI scores for "+plabel(v.codeDate.slice(0,7))+".":"Deliverable saved.");return true}
+    saveDeliv(pr,function(a){a[i]=v},isBad(v.code)?"Saved. Code "+v.code+" is deducted from "+(v.dept||"the department")+"’s KPI scores for "+plabel(v.codeDate.slice(0,7))+".":"Deliverable saved.");return true}
   return false}
 
 /* ---------- company objectives (annual operating plan) ---------- */
@@ -646,7 +651,7 @@ document.addEventListener("change",function(ev){var t=ev.target;
   if(t.id==="viewas"){S.viewAs=t.value||null;S.sel=null;S.dirty=false;S.assign=null;render();return}
   if(t.dataset&&(t.dataset.k||t.dataset.tp)){S.pending=true}});
 document.addEventListener("focusout",function(ev){if(ev.target&&ev.target.id==="asg-q")return;setTimeout(function(){if(S.pending)render()},0)});
-function route(){var h=location.hash.replace("#","");if(/^(my|hours|projects|objectives|team|company|access)$/.test(h)&&h!==S.tab){S.want=h;S.tab=h;S.sel=null;S.assign=null;S.pedit=null;S.oedit=null}render()}
+function route(){var h=location.hash.replace("#","");if(/^[a-z0-9]{2,20}$/.test(h)&&h!==S.tab){S.want=h;S.tab=h;S.sel=null;S.assign=null;S.pedit=null;S.oedit=null}render()}
 window.addEventListener("hashchange",route);
 
 /* ---------- boot ---------- */
@@ -668,5 +673,6 @@ function boot(){
   }).catch(function(){S.ready=true;render()});
 }
 window.TRrender=render;window.TRstate=S;
+window.TRapp={esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,statusOf:statusOf,isBad:isBad,MON:MON};
 boot();
 })();
