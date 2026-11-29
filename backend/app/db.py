@@ -4,12 +4,34 @@ import json
 import os
 
 from sqlalchemy import Boolean, DateTime, Integer, String, Text, create_engine
+from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
-DATA_DIR = os.environ.get("TR_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
+SERVERLESS = bool(os.environ.get("VERCEL"))
+# serverless hosts have a read-only code folder; only /tmp is writable, and it does not persist
+DATA_DIR = os.environ.get("TR_DATA_DIR") or ("/tmp/traker" if SERVERLESS else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data"))
 os.makedirs(DATA_DIR, exist_ok=True)
-URL = os.environ.get("DATABASE_URL") or "sqlite:///" + os.path.join(DATA_DIR, "traker.db")
-engine = create_engine(URL, connect_args={"check_same_thread": False} if URL.startswith("sqlite") else {})
+
+
+def database_url():
+    url = os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL") or ""
+    if not url:
+        return "sqlite:///" + os.path.join(DATA_DIR, "traker.db")
+    # hosted Postgres providers hand out postgres:// or postgresql:// addresses
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+URL = database_url()
+if URL.startswith("sqlite"):
+    engine = create_engine(URL, connect_args={"check_same_thread": False})
+elif SERVERLESS:
+    # one short-lived connection per request; use the provider's pooled address
+    engine = create_engine(URL, poolclass=NullPool, pool_pre_ping=True)
+else:
+    engine = create_engine(URL, pool_pre_ping=True)
 Session = sessionmaker(engine, expire_on_commit=False)
 
 

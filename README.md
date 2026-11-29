@@ -59,6 +59,26 @@ DB_PASSWORD=... ADMIN_EMAIL=you@example.com ADMIN_PASSWORD=... docker compose up
 Tests: `cd backend && python -m pytest` (8 tests covering sign-in, permissions by role, timesheet and leave locking,
 pay encryption rules, finance privacy, tickets, delegation, objectives and user management).
 
+## Deploying on Vercel
+
+The repository is ready for Vercel: `vercel.json` serves `frontend/` as static files and runs the API as one
+Python function (`api/index.py`).
+
+1. In Vercel, choose **Add New → Project** and import this GitHub repository. Leave the build settings as they are.
+2. Add a Postgres database: **Storage → Create Database → Neon (Postgres)** and connect it to the project. This
+   sets `DATABASE_URL` / `POSTGRES_URL` for you. The app will not start without one, because a serverless host
+   erases local files.
+3. Under **Settings → Environment Variables** add:
+   - `TR_SECRET_KEY` — a long random string (required; it signs the sign-in sessions).
+   - `TR_ADMIN_EMAIL` and `TR_ADMIN_PASSWORD` — the first administrator, created on first start.
+4. Deploy, open the site and sign in as that administrator.
+5. Go to **Admin → Setup and organisation** and load your seed file (seats, KPI cards, objectives).
+6. Create the HR account under **Users**; HR then sets the payroll passphrase and imports their sheet under
+   **HR → Employees**.
+
+Notes for Vercel: use the database's pooled connection address; the sign-in throttle is per server instance, so
+it is weaker than on a single server; and Vercel serves the site over HTTPS, which the payroll encryption needs.
+
 ## Loading your own staff and KPI cards
 
 Seats, KPI cards and objectives are loaded from a JSON file shaped like `samples/demo_seed.json`:
@@ -66,6 +86,9 @@ Seats, KPI cards and objectives are loaded from a JSON file shaped like `samples
 ```bash
 cd backend && python scripts/import_seed.py /path/to/your-seed.json
 ```
+
+The same file can be loaded in the app by an Admin under Admin → Setup and organisation, which is the simplest
+way on a hosted deployment.
 
 **Keep real staff files out of this repository.** The import replaces seats, cards and objectives with the
 same ids and never touches results, timesheets or projects. Accounts can be listed under `users` in the file

@@ -6,6 +6,8 @@ os.environ["TR_DATA_DIR"] = tempfile.mkdtemp()
 os.environ["TR_ADMIN_EMAIL"] = "admin@test.example"
 os.environ["TR_ADMIN_PASSWORD"] = "admin-password-1"
 os.environ.pop("DATABASE_URL", None)
+if os.environ.get("TR_TEST_DATABASE_URL"):  # run the same tests against Postgres
+    os.environ["DATABASE_URL"] = os.environ["TR_TEST_DATABASE_URL"]
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -193,3 +195,12 @@ def test_tickets_and_delegation():
     # sign-in log is for admins
     assert hr.get("/api/logins").status_code == 403
     assert client("admin@test.example", "admin-password-1").get("/api/logins").status_code == 200
+
+
+def test_seed_upload_is_admin_only():
+    admin, hr = client("admin@test.example", "admin-password-1"), client("hr@demo.example")
+    seed = {"roster": {"x-1": {"id": "x-1", "name": "Loaded Seat", "title": "T", "team": "Architecture", "manager": None, "vacant": True}}, "cards": {}}
+    assert hr.post("/api/seed", json=seed, headers=H).status_code == 403
+    assert admin.post("/api/seed", json={"roster": {"bad id!": {}}}, headers=H).status_code == 400
+    assert admin.post("/api/seed", json=seed, headers=H).json()["roster"] == 1
+    assert "x-1" in hr.get("/api/state").json()["data"]["roster"]

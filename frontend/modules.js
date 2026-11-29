@@ -91,7 +91,7 @@
     ["payroll", "Payroll", "HR", function () { return is("admin", "hr", "accountant"); }],
     ["otan", "Overtime analytics", "HR", function () { return is("admin", "hr", "executive", "accountant"); }],
     ["access", "Users", "Admin"],
-    ["org", "Companies and departments", "Admin", function () { return is("admin", "hr"); }],
+    ["org", "Setup and organisation", "Admin", function () { return is("admin", "hr"); }],
     ["templates", "Task templates", "Admin", function () { return is("admin", "executive", "pm"); }],
     ["apptpl", "Appraisal template", "Admin", function () { return is("admin", "executive", "hr"); }],
     ["roleperm", "Role permissions", "Admin", function () { return is("admin"); }],
@@ -239,7 +239,19 @@
   /* ---------- Admin ---------- */
   views.org = function () {
     var o = org();
-    return sheet("Companies, departments and positions", '<div class="form"><label class="f"><span class="lbl">Companies (one per line)</span><textarea id="og-co" rows="5">' + esc(o.companies.join("\n")) + '</textarea></label><label class="f"><span class="lbl">Departments (one per line)</span><textarea id="og-dep" rows="5">' + esc(o.departments.join("\n")) + '</textarea></label><label class="f"><span class="lbl">Positions (one per line)</span><textarea id="og-pos" rows="5">' + esc(o.positions.join("\n")) + '</textarea></label><div><label class="f"><span class="lbl">Annual leave days</span><input type="number" id="og-leave" min="0" value="' + o.leaveDays + '"></label><label class="f" style="margin-top:12px"><span class="lbl">Work starts at</span><input type="time" id="og-start" value="' + esc(o.workStart) + '"></label></div><div class="full">' + btn("Save", "org-save", {}, "pri") + '</div></div>');
+    return seedBox() + sheet("Companies, departments and positions", '<div class="form"><label class="f"><span class="lbl">Companies (one per line)</span><textarea id="og-co" rows="5">' + esc(o.companies.join("\n")) + '</textarea></label><label class="f"><span class="lbl">Departments (one per line)</span><textarea id="og-dep" rows="5">' + esc(o.departments.join("\n")) + '</textarea></label><label class="f"><span class="lbl">Positions (one per line)</span><textarea id="og-pos" rows="5">' + esc(o.positions.join("\n")) + '</textarea></label><div><label class="f"><span class="lbl">Annual leave days</span><input type="number" id="og-leave" min="0" value="' + o.leaveDays + '"></label><label class="f" style="margin-top:12px"><span class="lbl">Work starts at</span><input type="time" id="og-start" value="' + esc(o.workStart) + '"></label></div><div class="full">' + btn("Save", "org-save", {}, "pri") + '</div></div>');
+  };
+  function seedBox() {
+    if (!is("admin")) return "";
+    return sheet("Load seats, KPI cards and objectives", '<div class="form"><p class="full" style="margin:0">Upload the seed file (JSON) with the organization chart seats, KPI cards and objectives. Entries with the same id are replaced; results, timesheets, projects and accounts are not touched. This is how the job cards are loaded the first time and updated when a new version is issued.</p><label class="f"><span class="lbl">Seed file (.json)</span><input type="file" id="seed-file" accept=".json,application/json"></label><div style="align-self:end">' + btn("Load file", "seed-import", {}, "pri") + '</div>' + (UI.seed ? '<div class="note ' + (UI.seedBad ? "bad" : "good") + ' full" style="margin:0">' + esc(UI.seed) + '</div>' : "") + '</div>');
+  }
+  actions["seed-import"] = function () {
+    var f = $("#seed-file").files[0]; if (!f) { A.toast("Choose the seed file first."); return; }
+    UI.seed = "Loading…"; UI.seedBad = false;
+    f.text().then(function (t) {
+      JSON.parse(t);
+      return fetch("/api/seed", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Requested-With": "traker" }, body: t }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || "request failed"); return j; }); });
+    }).then(function (n) { UI.seed = "Loaded " + n.roster + " seats, " + n.cards + " KPI cards, " + n.objectives + " objectives and " + n.okpis + " objective KPIs. Reload the page to see them everywhere."; return S.db.doc("config/org").set(S.config.org || {}).catch(function () { }); }).catch(function (e) { UI.seedBad = true; UI.seed = "The file could not be loaded: " + (e.message || "your role may not allow it"); }).then(function () { window.TRrender(); });
   };
   actions["org-save"] = function () { put("config/org", { companies: lines($("#og-co").value), departments: lines($("#og-dep").value), positions: lines($("#og-pos").value), leaveDays: Math.max(0, +$("#og-leave").value || 0), workStart: $("#og-start").value || "09:00" }, "Saved."); };
   views.roleperm = function () {

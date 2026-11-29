@@ -25,6 +25,8 @@ def secret_key():
     key = os.environ.get("TR_SECRET_KEY")
     if key:
         return key
+    if db.SERVERLESS:
+        raise RuntimeError("Set TR_SECRET_KEY in the host's environment variables: without it every server instance would sign sessions with a different key")
     path = os.path.join(db.DATA_DIR, "secret.key")
     if not os.path.exists(path):
         with open(path, "w") as f:
@@ -125,9 +127,9 @@ def set_cookie(request: Request, response: Response, u: User):
     response.set_cookie(COOKIE, token, max_age=TOKEN_HOURS * 3600, httponly=True, samesite="lax", secure=secure, path="/")
 
 
-async def body_json(request: Request):
+async def body_json(request: Request, limit: int = MAX_BODY):
     raw = await request.body()
-    if len(raw) > MAX_BODY:
+    if len(raw) > limit:
         raise HTTPException(413, "Too large")
     try:
         data = json.loads(raw or b"{}")
@@ -244,6 +246,32 @@ def delete_doc(coll: str, doc_id: str, u: User = Depends(current_user)):
     return {"ok": True}
 
 
+SEED_COLLECTIONS = ("cards", "roster", "objectives", "okpis")
+
+
+@app.post("/api/seed")
+async def load_seed(request: Request, u: User = Depends(current_user)):
+    """Load seats, KPI cards and objectives in one upload. Results, hours, projects and accounts are untouched."""
+    if u.role != "admin" or u.must_change:
+        raise HTTPException(403, "Only an Admin can load the seed file")
+    seed = await body_json(request, 3_000_000)
+    counts = {}
+    with Session() as s:
+        for coll in SEED_COLLECTIONS:
+            docs = seed.get(coll) or {}
+            if not isinstance(docs, dict):
+                raise HTTPException(400, f"{coll} must be an object of documents")
+            for doc_id, data in docs.items():
+                if not ID_RE.match(str(doc_id)) or not isinstance(data, dict):
+                    raise HTTPException(400, f"Bad entry in {coll}: {str(doc_id)[:40]}")
+                db.put_doc(s, coll, doc_id, data, u.id)
+            counts[coll] = len(docs)
+        if not counts["roster"] and not counts["cards"]:
+            raise HTTPException(400, "The file has no seats or KPI cards")
+        s.commit()
+    return counts
+
+
 # ---------- users ----------
 def user_json(x: User):
     return {"id": x.id, "email": x.email, "name": x.name, "role": x.role, "seat": x.seat or "", "active": x.active,
@@ -341,5 +369,8 @@ def health():
     return {"ok": True}
 
 
-if os.path.isdir(FRONTEND):
+if db.SERVERLESS and db.URL.startswith("sqlite"):
+    raise RuntimeError("Set DATABASE_URL (or POSTGRES_URL) to a Postgres database: on a serverless host a local file database is erased between requests")
+
+if os.path.isdir(FRONTEND) and not db.SERVERLESS:
     app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="ui")
