@@ -107,6 +107,10 @@ its own. Only an Admin can grant the Admin role. The rules live in `backend/app/
 | HR | Employees (seat, record and pay), attendance upload, payroll with CSV export, overtime analytics |
 | Admin | Users, companies/departments/positions, task templates, appraisal template, menu permissions per role, sign-in activity |
 
+KPI rules follow the job cards: higher-is-better scores result ÷ target capped at 120%, lower-is-better scores
+target ÷ result, a zero target scores only at zero, and Yes/No KPIs score 100% or 0%. Quarterly, semi-annual and
+annual KPIs count only in the months they are due, and starter weights apply until April 2027.
+
 Cost figures use approved hours only: hours × the person's hourly rate (or their position rate), overtime × the
 overtime pay factor, plus the project's overhead percentage. Project hours are charged separately: normal hours
 once and overtime twice. Which review codes take KPI points off is a rule under Projects (default: C).

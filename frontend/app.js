@@ -31,7 +31,8 @@ function nextDue(k,p){var q=p;for(var i=0;i<12;i++){if(isDue(k,q))return q;q=shi
 /* Job cards carry starter weights for Jan–Mar 2027 and full weights from April. */
 function wOf(k,p){var w=p<"2027-04"?k.w0:k.w;return w==null?1:+w}
 /* Scoring rule printed on the job cards: result ÷ target, capped at 120%; lower-is-better is target ÷ result. */
-function attain(k,a){if(a==null||isNaN(a)||!k.op||k.op==="base")return null;var t=+k.tv;
+function attain(k,a){if(a==null||isNaN(a)||!k.op||k.op==="base")return null;if(k.op==="yn")return a?100:0;var t=+k.tv;
+  if(k.op==="<="&&t===0)return a===0?100:0; /* zero target: only zero scores */
   if(k.op===">=")return t<=0?100:Math.max(0,Math.min(120,a/t*100));
   if(k.op==="<=")return a<=0?120:Math.max(0,Math.min(120,t/a*100));
   if(k.op==="range"){var hi=+k.tv2;if(a>=t&&a<=hi)return 100;var d=a<t?t-a:a-hi,span=Math.max(Math.abs(t),Math.abs(hi),1);return Math.max(0,100-d/span*100)}
@@ -141,8 +142,9 @@ function kpiRows(seat,vals,editable){
   return ks.map(function(k){var due=isDue(k,S.period),v=(vals&&vals[k.k])||{},a=v.a==null?null:+v.a,st=kstat(k,a);
     var act;
     if(!due)act='<span class="chip">Next due '+esc(plabel(nextDue(k,S.period)))+'</span>';
+    else if(editable&&k.op==="yn")act='<div class="act"><select id="a-'+esc(k.k)+'" data-k="'+esc(k.k)+'" data-f="a" aria-label="Result for '+esc(k.name)+'"><option value="">Not entered</option><option value="1"'+(a===1?" selected":"")+'>Yes</option><option value="0"'+(a===0?" selected":"")+'>No</option></select></div>';
     else if(editable)act='<div class="act"><input type="number" step="any" inputmode="decimal" id="a-'+esc(k.k)+'" data-k="'+esc(k.k)+'" data-f="a" value="'+(a==null?"":esc(a))+'" aria-label="Actual for '+esc(k.name)+'"><span class="mono">'+esc(k.unit||"")+'</span></div>';
-    else act='<div class="act"><span class="val">'+(a==null?"—":esc(a))+'</span><span class="mono">'+(a==null?"":esc(k.unit||""))+'</span></div>';
+    else act='<div class="act"><span class="val">'+(a==null?"—":k.op==="yn"?(a?"Yes":"No"):esc(a))+'</span><span class="mono">'+(a==null?"":esc(k.unit||""))+'</span></div>';
     var nt=!due?"":editable?'<input type="text" maxlength="400" id="n-'+esc(k.k)+'" data-k="'+esc(k.k)+'" data-f="n" value="'+esc(v.n||"")+'" placeholder="Evidence or note" aria-label="Note for '+esc(k.name)+'">':(v.n?'<p style="margin:0">'+esc(v.n)+'</p>':"");
     var w=wOf(k,S.period),wt=(k.w==null&&k.w0==null)?"":(w?"Weight "+w+"%":"Not weighted until April");
     return '<div class="kpi'+(due?"":" off")+'"><div><h3>'+esc(k.name)+'</h3>'+(k.meaning?'<p>'+esc(k.meaning)+'</p>':'')+(k.measure?'<p><b>Measured:</b> '+esc(k.measure)+'</p>':'')+(k.how?'<p><b>How to hit it:</b> '+esc(k.how)+'</p>':'')+kpiHint(seat,k)+'</div>'
@@ -250,7 +252,7 @@ function onProject(pr,id){return (pr.members||[]).indexOf(id)>=0||pr.pm===id}
    A BIM issue counts against everyone on the project, the project manager and the COO. */
 function penalties(seat,p){var out=[],g=cfg();projects().forEach(function(pr){var mem=(pr.members||[]).indexOf(seat.id)>=0;
   (pr.deliverables||[]).forEach(function(d){if(isBad(d.code)&&String(d.codeDate||"").slice(0,7)===p&&d.dept===seat.team&&(mem||seat.role==="leader"))out.push({t:"Code "+d.code,pts:g.c,what:d.name,proj:pr.name})});
-  (pr.issues||[]).forEach(function(i){if(String(i.date||"").slice(0,7)===p&&(mem||pr.pm===seat.id||seat.id==="coo"))out.push({t:"BIM issue",pts:g.b,what:i.note,proj:pr.name})})});return out}
+  (pr.issues||[]).forEach(function(i){if(String(i.date||"").slice(0,7)===p&&(mem||pr.pm===seat.id||/chief operating officer/i.test(seat.title||"")))out.push({t:"BIM issue",pts:g.b,what:i.note,proj:pr.name})})});return out}
 function score(seat,vals,p){var r=rawScore(seat,vals,p);if(r==null)return null;var t=0;penalties(seat,p).forEach(function(x){t+=x.pts});return Math.max(0,r-t)}
 function penNote(seat){var l=penalties(seat,S.period),t=0;l.forEach(function(x){t+=x.pts});return l.length?'<div class="sub" style="color:var(--bad)">−'+t+' pts · '+l.length+' quality deduction'+(l.length>1?"s":"")+'</div>':""}
 function penSheet(seat){var l=penalties(seat,S.period);if(!l.length)return "";
