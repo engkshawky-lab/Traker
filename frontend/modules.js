@@ -43,8 +43,8 @@
   }
   function lines(v) { return String(v || "").split("\n").map(function (x) { return x.trim(); }).filter(Boolean); }
   function org() { var o = S.config.org || {}; return { companies: o.companies || ["First Option Engineering Services"], departments: o.departments && o.departments.length ? o.departments : A.teamNames(), positions: o.positions || [], leaveDays: o.leaveDays == null ? 21 : +o.leaveDays, workStart: o.workStart || "09:00" }; }
-  function fin() { var f = S.config.finance || {}; return { rates: f.rates || {}, otPay: f.otPay == null ? 1.35 : +f.otPay, overhead: f.overhead == null ? 0 : +f.overhead }; }
-  function rate(seatId) { var p = S.pay[seatId], s = S.roster[seatId]; return +(p && p.hourly) || +(fin().rates[s ? A.cat(s) : ""]) || 0; }
+  function fin() { var f = S.config.finance || {}; return { rates: window.PAYX.rates(), otPay: f.otPay == null ? 1.35 : +f.otPay, overhead: f.overhead == null ? 0 : +f.overhead }; }
+  function rate(seatId) { var p = window.PAYX.pay(seatId), s = S.roster[seatId]; return +(p && p.hourly) || +(fin().rates[s ? A.cat(s) : ""]) || 0; }
   /* approved hours: normal from approved weeks, overtime from approved requests */
   function approvedHours(filter) {
     var out = [];
@@ -67,7 +67,6 @@
     ["month", "Monthly timesheet", "Home", function (c) { return !!c.seat; }],
     ["requests", "My leave requests", "Home", function (c) { return !!c.seat; }],
     ["attendance", "My attendance", "Home", function (c) { return !!c.seat; }],
-    ["salary", "My salary", "Home", function (c) { return !!c.seat && !c.preview; }],
     ["perf", "My appraisals", "Home", function (c) { return !!c.seat; }],
     ["tickets", "IT and R&D tickets", "Home", function () { return true; }],
     ["directory", "Employee directory", "Home", function () { return true; }],
@@ -147,9 +146,9 @@
     return sheet("My attendance · " + esc(A.plabel(S.period)), tiles([["Days present", rows.length], ["Hours", hrs(rows.reduce(function (s, r) { return s + r.h; }, 0))], ["Late arrivals", rows.filter(function (r) { return r.late; }).length], ["Work starts", org().workStart]])
       + tbl(["Date", "In", "Out", "#Hours", ""], rows.map(function (r) { return ['<span class="mono">' + r.date + '</span>', '<span class="mono">' + esc(r.in) + '</span>', '<span class="mono">' + esc(r.out) + '</span>', hrs(r.h), r.late ? chip("Late", "warn") : ""]; }), "No attendance recorded for this month. HR uploads attendance."));
   };
-  function payslip(seat, period) { var p = S.pay[seat] || {}, ot = approvedHours(function (x) { return x.seat === seat && x.o && x.date.slice(0, 7) === period; }).reduce(function (s, x) { return s + x.o; }, 0), r = rate(seat), otPay = ot * r * fin().otPay; return { salary: +p.salary || 0, hourly: r, ot: ot, otPay: otPay, total: (+p.salary || 0) + otPay }; }
+  function payslip(seat, period) { var p = window.PAYX.pay(seat) || {}, ot = approvedHours(function (x) { return x.seat === seat && x.o && x.date.slice(0, 7) === period; }).reduce(function (s, x) { return s + x.o; }, 0), r = rate(seat), otPay = ot * r * fin().otPay; return { salary: +p.salary || 0, hourly: r, ot: ot, otPay: otPay, total: (+p.salary || 0) + otPay }; }
   views.salary = function (c) {
-    if (!S.pay[c.seatId]) return sheet("My salary", '<div class="empty">No salary record has been entered for you yet. HR maintains salary records.</div>');
+    if (!window.PAYX.isOpen()) return sheet("My salary", '<div class="empty">Salary records are kept encrypted by HR. Your payslip comes from HR.</div>');
     var p = payslip(c.seatId, S.period);
     return sheet("My salary · " + esc(A.plabel(S.period)), tiles([["Monthly salary", money(p.salary)], ["Approved overtime", hrs(p.ot) + " h"], ["Overtime pay", p.hourly ? money(p.otPay) : "Set by HR"], ["Total", p.hourly || !p.ot ? money(p.total) : money(p.salary) + " + overtime"]])
       + '<div class="pad" style="color:var(--muted);font-size:13px">' + (p.hourly ? 'Overtime pay = approved overtime hours × your hourly rate (' + money(p.hourly) + ') × ' + fin().otPay + '. ' : 'Your overtime pay is calculated by HR from your position rate. ') + 'This is an estimate before deductions; your payslip from HR is the official figure.</div>');
@@ -182,18 +181,18 @@
     { k: "manager", label: "Reports to", type: "select", options: mgr }, { k: "card", label: "KPI card", type: "select", options: cards },
     { k: "role", label: "Job-card level", type: "select", options: [["user", "Engineer"], ["leader", "Team leader"], ["management", "Management"]] }, { k: "vacant", label: "Seat status", type: "select", options: [["", "In post"], ["1", "Vacant"]] },
     { k: "code", label: "Employee code" }, { k: "email", label: "Email", type: "email" }, { k: "phone", label: "Phone" }, { k: "company", label: "Company", type: "select", options: o.companies },
-    { k: "join", label: "Date of joining", type: "date" }, { k: "contract", label: "Contract type", type: "select", options: ["Full time", "Part time", "Freelance"] },
-    { k: "salary", label: "Monthly salary (EGP)", type: "number" }, { k: "hourly", label: "Hourly rate (EGP)", type: "number" }];
+    { k: "join", label: "Date of joining", type: "date" }, { k: "contract", label: "Contract type", type: "select", options: ["Full time", "Part time", "Freelance"] }
+    ].concat(window.PAYX.isOpen() ? [{ k: "salary", label: "Monthly salary (EGP)", type: "number" }, { k: "hourly", label: "Hourly rate (EGP)", type: "number" }] : []);
   }
   views.employees = function () {
     var e = UI.edit && UI.edit.v === "employees" ? UI.edit : null, h = "";
     if (e) {
-      var s = S.roster[e.id] || {}, rec = S.employees[e.id] || {}, p = S.pay[e.id] || {};
+      var s = S.roster[e.id] || {}, rec = S.employees[e.id] || {}, p = window.PAYX.pay(e.id) || {};
       var obj = { name: s.name, title: s.title, grade: s.grade, team: s.team, manager: s.manager || "", card: s.card || "", role: s.role || "user", vacant: s.vacant ? "1" : "", code: rec.code, email: rec.email, phone: rec.phone, company: rec.company, join: rec.join, contract: rec.contract || "Full time", salary: p.salary, hourly: p.hourly };
       h += sheet(e.isNew ? "New employee" : "Edit " + esc(s.name || ""), form(empFields(), obj, btn("Save", "emp-save", {}, "pri") + " " + btn("Cancel", "edit-close", {}, "")));
     }
-    var rows = A.seats().map(function (s) { var r = S.employees[s.id] || {}, p = S.pay[s.id] || {}; return ['<span class="mono">' + esc(r.code || "") + '</span>', '<b>' + esc(s.name) + '</b><span class="t2">' + esc(r.email || "") + '</span>', esc(s.title), esc(s.team), '<span class="mono">' + esc(r.join || "") + '</span>', esc(s.vacant ? "" : r.contract || ""), s.vacant ? chip("Vacant") : chip("Active", "good"), p.salary ? money(p.salary) : "—", btn("Edit", "emp-edit", { id: s.id })]; });
-    return h + sheet("Employees · " + inpost().length + " in post", tbl(["Code", "Name", "Position", "Department", "Joined", "Contract", "Status", "#Salary", ""], rows), btn("New employee", "emp-new", {}, "sm pri") + btn("Export CSV", "emp-csv"));
+    var rows = A.seats().map(function (s) { var r = S.employees[s.id] || {}, p = window.PAYX.pay(s.id) || {}; return ['<span class="mono">' + esc(r.code || "") + '</span>', '<b>' + esc(s.name) + '</b><span class="t2">' + esc(r.email || "") + '</span>', esc(s.title), esc(s.team), '<span class="mono">' + esc(r.join || "") + '</span>', esc(s.vacant ? "" : r.contract || ""), s.vacant ? chip("Vacant") : chip("Active", "good"), s.vacant ? "" : window.PAYX.lock(p.salary ? money(p.salary) : "—"), btn("Edit", "emp-edit", { id: s.id })]; });
+    return window.PAYX.importBox() + (window.PAYX.isOpen() || !window.PAYX.allowed() ? "" : window.PAYX.gate("Payroll")) + h + sheet("Employees · " + inpost().length + " in post", tbl(["Code", "Name", "Position", "Department", "Joined", "Contract", "Status", "#Salary", ""], rows), btn("New employee", "emp-new", {}, "sm pri") + btn("Export CSV", "emp-csv"));
   };
   actions["emp-edit"] = function (d) { UI.edit = { v: "employees", id: d.id }; };
   actions["emp-new"] = function () { UI.edit = { v: "employees", id: "e" + A.newId(), isNew: true }; };
@@ -203,7 +202,7 @@
     var s = clone(S.roster[e.id]); s.id = e.id; s.name = v.name; s.title = v.title; s.grade = v.grade; s.team = v.team; s.manager = v.manager || null; s.card = v.card; s.role = v.role; s.vacant = !!v.vacant; if (s.order == null) s.order = A.seats().length + 1; if (s.cardId == null) s.cardId = "";
     if (s.manager === s.id) { A.toast("A person cannot report to themselves."); return; }
     UI.edit = null;
-    A.write(function () { return S.db.doc("roster/" + e.id).set(s).then(function () { return S.db.doc("employees/" + e.id).set({ code: v.code, email: v.email, phone: v.phone, company: v.company, dept: v.team, position: v.title, join: v.join, contract: v.contract }); }).then(function () { return S.db.doc("pay/" + e.id).set({ salary: v.salary === "" ? 0 : v.salary, hourly: v.hourly === "" ? 0 : v.hourly }); }); }, "Employee saved.");
+    A.write(function () { return S.db.doc("roster/" + e.id).set(s).then(function () { return S.db.doc("employees/" + e.id).set({ code: v.code, email: v.email, phone: v.phone, company: v.company, dept: v.team, position: v.title, join: v.join, contract: v.contract }); }).then(function () { return window.PAYX.isOpen() && v.salary !== undefined ? window.PAYX.savePay(e.id, { salary: v.salary, hourly: v.hourly }) : null; }); }, "Employee saved.");
   };
   actions["emp-csv"] = function () { csv("employees.csv", ["Code", "Name", "Position", "Grade", "Department", "Reports to", "Email", "Phone", "Joined", "Contract", "Status"], A.seats().map(function (s) { var r = S.employees[s.id] || {}; return [r.code, s.name, s.title, s.grade, s.team, seatName(s.manager), r.email, r.phone, r.join, r.contract, s.vacant ? "Vacant" : "Active"]; })); };
   views.attadmin = function () {
@@ -221,6 +220,7 @@
   };
   function payrollRows() { return inpost().map(function (s) { var p = payslip(s.id, S.period); return { s: s, p: p }; }); }
   views.payroll = function () {
+    if (!window.PAYX.isOpen()) return window.PAYX.gate("Payroll");
     var rows = payrollRows(), tot = rows.reduce(function (a, x) { return a + x.p.total; }, 0), ot = rows.reduce(function (a, x) { return a + x.p.otPay; }, 0);
     return sheet("Payroll · " + esc(A.plabel(S.period)), tiles([["Employees", rows.length], ["Salaries", money(tot - ot)], ["Overtime pay", money(ot)], ["Total", money(tot)]])
       + tbl(["Name", "Department", "#Salary", "#Hourly rate", "#Approved OT h", "#OT pay", "#Total"], rows.map(function (x) { return ['<b>' + esc(x.s.name) + '</b>', esc(x.s.team), money(x.p.salary), money(x.p.hourly), hrs(x.p.ot), money(x.p.otPay), money(x.p.total)]; }))
@@ -228,12 +228,12 @@
   };
   actions["pay-csv"] = function () { csv("payroll-" + S.period + ".csv", ["Code", "Name", "Department", "Salary", "Hourly rate", "Approved OT hours", "OT pay", "Total"], payrollRows().map(function (x) { return [(S.employees[x.s.id] || {}).code, x.s.name, x.s.team, x.p.salary, x.p.hourly, x.p.ot, Math.round(x.p.otPay), Math.round(x.p.total)]; })); };
   views.otan = function () {
-    var year = S.period.slice(0, 4), list = approvedHours(function (x) { return x.o && x.date.slice(0, 4) === year; }), bySeat = {}, byDept = {}, tot = 0, cost = 0, canCost = Object.keys(S.pay).length > 1 || is("admin", "hr", "accountant", "executive");
+    var year = S.period.slice(0, 4), list = approvedHours(function (x) { return x.o && x.date.slice(0, 4) === year; }), bySeat = {}, byDept = {}, tot = 0, cost = 0, canCost = window.PAYX.isOpen();
     list.forEach(function (x) { var s = S.roster[x.seat], d = s ? s.team : "Unassigned", c = x.o * rate(x.seat) * fin().otPay; tot += x.o; cost += c; bySeat[x.seat] = bySeat[x.seat] || { h: 0, c: 0 }; bySeat[x.seat].h += x.o; bySeat[x.seat].c += c; byDept[d] = byDept[d] || { h: 0, c: 0, p: {} }; byDept[d].h += x.o; byDept[d].c += c; byDept[d].p[x.seat] = 1; });
     var top = Object.keys(bySeat).sort(function (a, b) { return bySeat[b].h - bySeat[a].h; }).slice(0, 10);
     return sheet("Overtime analytics · " + year, tiles([["Approved overtime", hrs(tot) + " h"], ["Overtime cost", canCost ? money(cost) : "—"], ["Employees with overtime", Object.keys(bySeat).length], ["Average per employee", hrs(Object.keys(bySeat).length ? tot / Object.keys(bySeat).length : 0) + " h"]])
-      + tbl(["Department", "#Hours", "#Cost", "#Employees", "#% of total"], Object.keys(byDept).map(function (d) { var x = byDept[d]; return ['<b>' + esc(d) + '</b>', hrs(x.h), money(x.c), Object.keys(x.p).length, (tot ? Math.round(x.h / tot * 100) : 0) + "%"]; }), "No approved overtime this year."))
-      + sheet("Top 10 employees by overtime", tbl(["Employee", "Department", "#Hours", "#Cost"], top.map(function (id) { var s = S.roster[id] || {}; return [esc(s.name || id), esc(s.team || ""), hrs(bySeat[id].h), money(bySeat[id].c)]; }), "No approved overtime this year."));
+      + tbl(["Department", "#Hours", "#Cost", "#Employees", "#% of total"], Object.keys(byDept).map(function (d) { var x = byDept[d]; return ['<b>' + esc(d) + '</b>', hrs(x.h), window.PAYX.lock(money(x.c)), Object.keys(x.p).length, (tot ? Math.round(x.h / tot * 100) : 0) + "%"]; }), "No approved overtime this year."))
+      + sheet("Top 10 employees by overtime", tbl(["Employee", "Department", "#Hours", "#Cost"], top.map(function (id) { var s = S.roster[id] || {}; return [esc(s.name || id), esc(s.team || ""), hrs(bySeat[id].h), window.PAYX.lock(money(bySeat[id].c))]; }), "No approved overtime this year."));
   };
 
   /* ---------- Admin ---------- */
@@ -261,6 +261,6 @@
     if (t.dataset.confirm && !t.dataset.sure) { t.dataset.sure = "1"; t.textContent = t.dataset.confirm; return; }
     fn(t.dataset, t); window.TRrender();
   });
-  window.MOD = { nav: nav, navHtml: navHtml, has: function (id) { return !!views[id]; }, view: function (id, c) { return views[id](c); } };
+  window.MOD = { nav: nav, navHtml: navHtml, has: function (id) { return !!views[id]; }, view: function (id, c) { if (window.PAYX) window.PAYX.refresh(); return views[id](c); } };
   window.MODX = { views: views, actions: actions, UI: UI, is: is, inpost: inpost, seatName: seatName, money: money, clone: clone, sheet: sheet, btn: btn, tiles: tiles, tbl: tbl, form: form, read: read, put: put, csv: csv, lines: lines, org: org, fin: fin, rate: rate, approvedHours: approvedHours, chip: chip, myScope: myScope, $: $ };
 })();

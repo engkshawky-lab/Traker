@@ -30,14 +30,15 @@ PERSONAL = {
     "attendance": {"admin", "executive", "hr"},
     "leave": {"admin", "executive", "hr"},
     "leaveapp": {"admin", "executive", "hr"},
-    "pay": {"admin", "executive", "hr", "accountant"},
 }
 LEADS = {"team_leader", "pm"}
+PAY_ROLES = {"executive", "hr", "accountant"}
 OKPI_OWNER_FIELDS = {"actual", "status", "note", "updatedBy", "updatedAt"}
 CONFIG_WRITE = {
     "main": {"admin", "executive"},
     "org": {"admin", "hr"},
-    "finance": {"admin", "executive", "accountant"},
+    "finance": {"executive", "accountant", "hr"},
+    "paykey": {"executive", "accountant", "hr"},
     "tasks": {"admin", "executive", "pm"},
     "appraisal": {"admin", "executive", "hr"},
     "roles": {"admin"},
@@ -90,12 +91,15 @@ def can_read(user, coll, doc_id, ctx, data=None):
         return True
     if coll == "config":
         return doc_id != "finance" or user.role in FINANCE_READ
+    if coll == "pay":
+        # ciphertext only, and only for the roles that hold the payroll passphrase; not Admin, not the person
+        return user.role in PAY_ROLES
     if coll in PERSONAL:
         if user.seat and doc_id == user.seat:
             return True
         if user.role in PERSONAL[coll]:
             return True
-        return coll != "pay" and doc_id in scope(user, ctx)
+        return doc_id in scope(user, ctx)
     if coll == "finance":
         return user.role in FINANCE_READ
     if coll == "tickets":
@@ -135,8 +139,11 @@ def _manages(user, doc_id, ctx, own_ok=False):
 def can_write(user, coll, doc_id, new, old, ctx, related=None):
     """`new` is None for a delete. `related` is the matching approvals/leaveapp document."""
     role = user.role
-    if coll in ("roster", "cards", "employees", "pay", "attendance"):
+    if coll in ("roster", "cards", "employees", "attendance"):
         return role in ("admin", "hr")
+    if coll == "pay":
+        # the browser encrypts pay before saving; plain numbers are refused
+        return role in ("hr", "accountant") and (new is None or (set(new) == {"iv", "ct"}))
     if coll == "projects":
         return role in ("admin", "executive", "pm", "doc_control")
     if coll == "tasks":
@@ -144,6 +151,11 @@ def can_write(user, coll, doc_id, new, old, ctx, related=None):
     if coll == "finance":
         return role in ("admin", "executive", "accountant")
     if coll == "config":
+        if doc_id == "paykey" and old is not None:
+            # the passphrase cannot be replaced; an executive may remove it, after which pay data must be re-imported
+            return new is None and role == "executive"
+        if doc_id == "finance" and new is not None and "rates" in new:
+            return False  # rates must arrive encrypted
         return role in CONFIG_WRITE.get(doc_id, set())
     if coll == "objectives":
         return role in ("admin", "executive")

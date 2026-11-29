@@ -57,7 +57,7 @@ DB_PASSWORD=... ADMIN_EMAIL=you@example.com ADMIN_PASSWORD=... docker compose up
 | `TR_DATA_DIR` | Folder for the local database and the generated key. |
 
 Tests: `cd backend && python -m pytest` (8 tests covering sign-in, permissions by role, timesheet and leave locking,
-pay and finance privacy, tickets, delegation, objectives and user management).
+pay encryption rules, finance privacy, tickets, delegation, objectives and user management).
 
 ## Loading your own staff and KPI cards
 
@@ -70,6 +70,33 @@ cd backend && python scripts/import_seed.py /path/to/your-seed.json
 **Keep real staff files out of this repository.** The import replaces seats, cards and objectives with the
 same ids and never touches results, timesheets or projects. Accounts can be listed under `users` in the file
 or created in the Users tab.
+
+## Payroll privacy
+
+Salaries and hourly rates are encrypted in the browser with a **payroll passphrase** before they are saved. The
+server and the database only hold ciphertext, so administrators and whoever hosts or maintains the system cannot
+read them.
+
+- HR, the Accountant or Executive Management set the passphrase once, the first time they open a payroll screen.
+- Only those three roles receive pay records at all, and they must enter the passphrase each time they open the
+  app to see salaries, payroll, rates, budgets against cost and cash flow. Everyone else sees "Locked".
+- Admin cannot read, write or reset pay data. Employees do not see salary figures in the app.
+- **If the passphrase is lost, pay data cannot be recovered.** An executive can remove the passphrase record,
+  after which a new one is set and HR imports the sheet again.
+- The encryption needs HTTPS (or localhost). It protects stored data; it does not protect against someone who
+  changes the application code that is served to HR, so control who can deploy.
+
+## Importing HR's sheet
+
+Employees → Import from HR sheet takes an `.xlsx` or `.csv` file and is read in the browser, so salary values
+never reach the server unencrypted. Download the template there to get one row per job card.
+
+| Column | Use |
+|---|---|
+| Card ID or Employee code | Matches the row to a job card (required) |
+| Email, System role | Creates the person's account, linked to that job card, with a temporary password shown once |
+| Monthly salary, Hourly rate | Saved encrypted; ignored while payroll is locked |
+| Employee code, Phone, Date of joining, Contract | Saved on the employee record |
 
 ## Who can do what
 
@@ -122,6 +149,6 @@ once and overtime twice. Which review codes take KPI points off is a rule under 
 - National ID, medical ID and bank details on employee records, and employee photos.
 - Per-company separation of data. Companies are a label on the employee record only.
 - Proposals, recurring overhead, waste-time and sheet-production analysis, screen-time tracking.
-- Bulk import of employees from a spreadsheet through the screen (the import script covers it).
+- Changing the payroll passphrase without re-importing pay data.
 - The role-permissions screen hides menu items per role; what each role can read and change is fixed in
   `backend/app/perms.py`.

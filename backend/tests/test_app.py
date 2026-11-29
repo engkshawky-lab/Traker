@@ -132,14 +132,26 @@ def test_user_management():
 def test_hr_finance_and_self_service_rules():
     hr, gm, leader, eng1, eng2 = (client(e) for e in ("hr@demo.example", "gm@demo.example", "leader@demo.example", "engineer1@demo.example", "engineer2@demo.example"))
     # pay: HR writes; the person and HR read; colleagues and the team leader do not
-    assert put(eng1, "pay", "arc-01", {"salary": 99999}).status_code == 403
-    assert put(hr, "pay", "arc-01", {"salary": 15000, "hourly": 85}).status_code == 200
-    assert "arc-01" in eng1.get("/api/state").json()["data"]["pay"]
-    assert "arc-01" not in eng2.get("/api/state").json()["data"]["pay"]
-    assert "arc-01" not in leader.get("/api/state").json()["data"]["pay"]
+    admin = client("admin@test.example", "admin-password-1")
+    box = {"iv": "aaaa", "ct": "bbbb"}
+    # pay: only encrypted records are accepted, only from HR or the accountant
+    assert put(eng1, "pay", "arc-01", box).status_code == 403
+    assert put(admin, "pay", "arc-01", box).status_code == 403
+    assert put(hr, "pay", "arc-01", {"salary": 15000, "hourly": 85}).status_code == 403
+    assert put(hr, "pay", "arc-01", box).status_code == 200
+    # nobody without the passphrase roles receives pay records: not the admin, the leader or the person
+    for c in (admin, eng1, eng2, leader):
+        assert c.get("/api/state").json()["data"]["pay"] == {}
+    assert hr.get("/api/state").json()["data"]["pay"] == {"arc-01": box}
+    # the payroll passphrase record is set once; admins cannot set or replace it
+    assert put(admin, "config", "paykey", {"salt": "x", "check": box}).status_code == 403
+    assert put(hr, "config", "paykey", {"salt": "x", "check": box}).status_code == 200
+    assert put(hr, "config", "paykey", {"salt": "y", "check": box}).status_code == 403
+    assert put(gm, "config", "finance", {"rates": {"Seniors": 120}}).status_code == 403
+    assert put(admin, "config", "finance", {"otPay": 1.35, "ratesEnc": box}).status_code == 403
     # finance: engineers neither read nor write budgets, invoices or rates
     assert put(gm, "finance", "p1", {"budget": 100000, "invoices": []}).status_code == 200
-    assert put(gm, "config", "finance", {"rates": {"Seniors": 120}}).status_code == 200
+    assert put(gm, "config", "finance", {"otPay": 1.35, "overhead": 10, "ratesEnc": box}).status_code == 200
     assert put(eng1, "finance", "p1", {"budget": 1}).status_code == 403
     data = eng1.get("/api/state").json()["data"]
     assert data["finance"] == {} and "finance" not in data["config"]
