@@ -109,12 +109,13 @@
         for (var i = 0; i < 3; i++) { if (A.tStatus(s.id, A.wkShift(wk, -i)) === "submitted") wait++; }
         A.otList(s.id).forEach(function (o) { if (!A.otApp(s.id, o.id)) ot++; });
         ((S.leave[s.id] || {}).requests || []).forEach(function (r) { var dd = ((S.leaveapp[s.id] || {}).items || {})[r.id]; if (!dd) leave++; });
-        if (A.statusOf(s.id, prev) !== "final") unfilled++;
       });
+      /* KPIs are filled by each person's direct manager, so count only direct reports here */
+      team.forEach(function (s) { if (s.manager === c.seatId && A.statusOf(s.id, prev) !== "final") unfilled++; });
       if (wait) out.push(["check", wait + " timesheet" + (wait > 1 ? "s are" : " is") + " waiting for your approval.", "hours", "warn"]);
       if (ot) out.push(["clock", ot + " overtime request" + (ot > 1 ? "s" : "") + " to decide.", "hours", "warn"]);
       if (leave) out.push(["sun", leave + " leave request" + (leave > 1 ? "s" : "") + " to decide.", "teamreq", "warn"]);
-      if (dom <= 8 && unfilled) out.push(["target", "Fill " + A.plabel(prev) + " KPIs for " + unfilled + " team member" + (unfilled > 1 ? "s" : "") + " — due by the 5th, sign-off by the 8th.", "team", dom > 5 ? "bad" : "warn"]);
+      if (dom <= 8 && unfilled) out.push(["target", "Fill " + A.plabel(prev) + " KPIs for " + unfilled + " direct report" + (unfilled > 1 ? "s" : "") + " — due by the 5th, sign-off by the 8th.", "team", dom > 5 ? "bad" : "warn"]);
     }
     var tickets = Object.keys(S.tickets).filter(function (k) { var x = S.tickets[k]; return x.status === "Open" && x.by !== S.me.uid; }).length;
     if (tickets && (X.is("admin", "hr", "executive") || c.eff === "leader")) out.push(["ticket", tickets + " open ticket" + (tickets > 1 ? "s" : "") + " to look at.", "tickets", ""]);
@@ -151,7 +152,7 @@
     if (c.seat) {
       var prev = A.shift(S.period, -1), e = A.entryOf(c.seatId, prev), sc = e ? A.score(c.seat, e.vals, prev) : null, ded = A.penalties(c.seat, prev).reduce(function (s, x) { return s + x.pts; }, 0);
       h += '<section class="card c1"><h3>' + icon("target") + ' My KPIs · ' + esc(A.plabel(prev)) + '</h3>' + ring(sc, "attainment", bandColor(sc))
-        + '<p>' + (sc == null ? "Your manager has not filled last month's results yet." : sc >= 90 ? "On track — well done!" : sc >= 70 ? "At risk — talk to your manager about support." : "Off track — let's agree a plan together.") + (ded ? ' <b class="neg">−' + ded + ' quality points.</b>' : '') + '</p><a class="btn sm" href="#my">See my job card</a></section>';
+        + '<p>' + (sc == null ? (c.seat.manager ? "Your manager has not filled last month's results yet." : "Record last month's results on your job card.") : sc >= 90 ? "On track — well done!" : sc >= 70 ? "At risk — talk to your manager about support." : "Off track — let's agree a plan together.") + (ded ? ' <b class="neg">−' + ded + ' quality points.</b>' : '') + '</p><a class="btn sm" href="#my">See my job card</a></section>';
       h += '<section class="card c2"><h3>' + icon("clock") + ' This week</h3>' + weekBars(c) + '<a class="btn sm" href="#hours">Open my timesheet</a></section>';
       var prs = A.projects().filter(function (p) { return p.status !== "closed" && A.onProject(p, c.seatId); });
       h += '<section class="card c3"><h3>' + icon("folder") + ' My projects</h3>' + (prs.length ? '<ul class="plist">' + prs.slice(0, 5).map(function (p) { var due = (p.deliverables || []).filter(function (d) { return d.status !== "Issued" && d.due; }).map(function (d) { return d.due; }).sort()[0]; return '<li><b>' + esc(p.code || "") + '</b> ' + esc(p.name) + (due ? '<span>next due ' + esc(due) + '</span>' : '') + '</li>'; }).join("") + '</ul>' : '<p>No projects assigned to you yet.</p>') + '<a class="btn sm" href="#projects">All projects</a></section>';
