@@ -622,7 +622,7 @@ function objClick(t,d){
 /* ---------- events ---------- */
 document.addEventListener("click",function(ev){
   var t=ev.target.closest("button,a");if(!t)return;var d=t.dataset;
-  if(t.parentNode&&t.parentNode.id==="tabs"){var hh=t.getAttribute("href").slice(1);S.want=hh;if(S.tab!==hh){S.tab=hh;S.sel=null;S.assign=null;S.pedit=null;S.oedit=null;render()}return}
+  if(t.tagName==="A"&&t.parentNode&&t.parentNode.id==="tabs"){var hh=t.getAttribute("href").slice(1);S.want=hh;if(S.tab!==hh){S.tab=hh;S.sel=null;S.assign=null;S.pedit=null;S.oedit=null;render()}return}
   if(projClick(t,d)||objClick(t,d))return;
   if(t.id==="p-prev"&&S.period>FIRST){S.period=shift(S.period,-1);S.dirty=false;render()}
   else if(t.id==="p-next"&&S.period<curPeriod()){S.period=shift(S.period,1);S.dirty=false;render()}
