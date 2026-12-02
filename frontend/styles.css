@@ -238,3 +238,5 @@ ul.plist li span{display:block;color:var(--muted);font-size:12px}
 .gatehead{display:flex;gap:12px;align-items:center;padding:20px 18px 4px}.gatehead b{display:block;font-size:18px}.gatehead span{color:var(--muted);font-size:13px}
 #gate{background:radial-gradient(circle at 15% 20%,var(--teal-soft) 0 180px,transparent 181px),radial-gradient(circle at 85% 80%,var(--plum-soft) 0 220px,transparent 221px)}
 a.btn{text-decoration:none;color:inherit;display:inline-block}a.btn.pri{color:var(--accent-ink)}
+
+.who{min-width:0;max-width:100%}.who select{max-width:100%;min-width:0}
