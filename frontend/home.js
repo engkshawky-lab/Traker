@@ -117,6 +117,16 @@
       if (leave) out.push(["sun", leave + " leave request" + (leave > 1 ? "s" : "") + " to decide.", "teamreq", "warn"]);
       if (dom <= 8 && unfilled) out.push(["target", "Fill " + A.plabel(prev) + " KPIs for " + unfilled + " direct report" + (unfilled > 1 ? "s" : "") + " — due by the 5th, sign-off by the 8th.", "team", dom > 5 ? "bad" : "warn"]);
     }
+    /* project hours at 75, 85, 95 and 100% of the budget: team leader, PMO, COO and CEO */
+    if (c.seatId && A.projAlerts) {
+      var seen = A.readAlerts(), al = A.projAlerts(c.seatId);
+      al.forEach(function (a) {
+        out.push(["flag", (seen[a.id] ? "" : "New: ") + A.alertText(a), "projects", a.level >= 100 ? "bad" : a.level >= 85 ? "warn" : ""]);
+        var nj = a.dept && a.level >= 100 ? A.needsJust(a.pr, a.dept) : null, pmo = a.pr.pm === c.seatId;
+        if (nj && ((nj.leader && nj.leaderSeat === c.seatId) || (nj.pmo && pmo))) out.push(["list", "Justify the extra hours of " + a.dept + " on " + a.pr.name + " (Projects → Hours and budget).", "projects", "bad"]);
+      });
+      if (!c.preview) setTimeout(function () { A.markAlerts(al.map(function (a) { return a.id; })); }, 4000);
+    }
     var tickets = Object.keys(S.tickets).filter(function (k) { var x = S.tickets[k]; return x.status === "Open" && x.by !== S.me.uid; }).length;
     if (tickets && (X.is("admin", "hr", "executive") || c.eff === "leader")) out.push(["ticket", tickets + " open ticket" + (tickets > 1 ? "s" : "") + " to look at.", "tickets", ""]);
     if (!out.length) out.push(["check", "You're all caught up. Have a great day!", "", "good"]);

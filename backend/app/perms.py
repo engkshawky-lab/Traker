@@ -19,8 +19,8 @@ ROLES = {
 }
 COLLECTIONS = ["roster", "cards", "entries", "time", "approvals", "projects", "config", "objectives", "okpis",
                "employees", "pay", "attendance", "leave", "leaveapp", "tasks", "finance", "tickets", "appraisals",
-               "delegations"]
-OPEN_READ = {"roster", "cards", "projects", "objectives", "okpis", "employees", "tasks", "delegations"}
+               "delegations", "projlog"]
+OPEN_READ = {"roster", "cards", "projects", "projlog", "objectives", "okpis", "employees", "tasks", "delegations"}
 # who, besides the person and their managers, reads each personal collection
 PERSONAL = {
     "entries": {"admin", "executive", "hr"},
@@ -128,6 +128,17 @@ def _leave_locked(old, new, decisions):
     return any(old_r.get(rid) != new_r.get(rid) for rid in ((decisions or {}).get("items") or {}))
 
 
+def _vo_decided(old, new):
+    """True when a variation order is approved or rejected, or a decided one changed; only executives decide."""
+    old_v = {v.get("id"): v for v in (old or {}).get("vos") or []}
+    new_v = {v.get("id"): v for v in (new or {}).get("vos") or []}
+    for vid, v in new_v.items():
+        before = old_v.get(vid)
+        if v.get("status", "Pending") != "Pending" and before != v:
+            return True
+    return any(v.get("status", "Pending") != "Pending" and new_v.get(vid) != v for vid, v in old_v.items())
+
+
 def _manages(user, doc_id, ctx, own_ok=False):
     if user.role == "admin":
         return True
@@ -145,7 +156,17 @@ def can_write(user, coll, doc_id, new, old, ctx, related=None):
         # the browser encrypts pay before saving; plain numbers are refused
         return role in ("hr", "accountant") and (new is None or (set(new) == {"iv", "ct"}))
     if coll == "projects":
-        return role in ("admin", "executive", "pm", "doc_control")
+        if role not in ("admin", "executive", "pm", "doc_control"):
+            return False
+        return role in ("admin", "executive") or not _vo_decided(old, new)
+    if coll == "projlog":
+        # over-budget justifications: append only, each signed by the person sending it
+        if role not in ("admin", "executive", "pm", "team_leader") or new is None:
+            return False
+        old_j, new_j = (old or {}).get("justifications") or [], new.get("justifications") or []
+        if new_j[:len(old_j)] != old_j or set(new) - {"justifications"}:
+            return False
+        return all(role == "admin" or (user.seat and j.get("seat") == user.seat) for j in new_j[len(old_j):])
     if coll == "tasks":
         return role in ("admin", "executive", "pm", "doc_control", "team_leader")
     if coll == "finance":

@@ -1,7 +1,7 @@
 (function(){
 "use strict";
 var FIRST="2026-11";
-var COLS=["roster","cards","links","claims","entries","staged","projects","config","time","approvals","objectives","okpis","employees","pay","attendance","leave","leaveapp","tasks","finance","tickets","appraisals","delegations"];
+var COLS=["roster","cards","links","claims","entries","staged","projects","config","time","approvals","objectives","okpis","employees","pay","attendance","leave","leaveapp","tasks","finance","tickets","appraisals","delegations","projlog"];
 /* links (seat = person id), claims and staged are filled by api.js; they exist only for compatibility. */
 var $=function(s){return document.querySelector(s)};
 function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
@@ -12,7 +12,7 @@ function plabel(p){return MON[+p.slice(5)-1]+" "+p.slice(0,4)}
 function clone(o){return JSON.parse(JSON.stringify(o||{}))}
 
 var S={db:null,user:null,ready:false,me:{id:null,isOwner:false,canEdit:false,name:""},
-  roster:{},cards:{},links:{},claims:{},entries:{},staged:{},projects:{},config:{},time:{},approvals:{},objectives:{},okpis:{},employees:{},pay:{},attendance:{},leave:{},leaveapp:{},tasks:{},finance:{},tickets:{},appraisals:{},delegations:{},oedit:null,week:"",psel:null,pedit:null,ptab:"overview",dedit:null,tsel:null,tform:null,otform:null,loaded:{},slow:false,err:"",fresh:0,
+  roster:{},cards:{},links:{},claims:{},entries:{},staged:{},projects:{},config:{},time:{},approvals:{},objectives:{},okpis:{},employees:{},pay:{},attendance:{},leave:{},leaveapp:{},tasks:{},finance:{},tickets:{},appraisals:{},delegations:{},projlog:{},oedit:null,week:"",psel:null,pedit:null,ptab:"overview",dedit:null,tsel:null,tform:null,otform:null,loaded:{},slow:false,err:"",fresh:0,
   period:curPeriod(),viewAs:null,tab:"",sel:null,filter:"",draft:{},draftKey:"",dirty:false,pending:false,
   names:{},namesKey:"",assign:null,moved:{}};
 
@@ -87,7 +87,7 @@ function moveStaged(){if(!S.db||!S.me.canEdit)return;Object.keys(S.staged).forEa
 function allLoaded(){return COLS.every(function(k){return S.loaded[k]})}
 function render(){
   var ae=document.activeElement;
-  if(ae&&$("#view").contains(ae)&&/^(INPUT|TEXTAREA)$/.test(ae.tagName)){S.pending=true;return}
+  if(ae&&$("#view").contains(ae)&&(ae.tagName==="TEXTAREA"||(ae.tagName==="INPUT"&&!/^(checkbox|radio|button|submit)$/.test(ae.type)))){S.pending=true;return}
   S.pending=false;
   var c=ctx();
   $("#p-label").textContent=plabel(S.period);
@@ -407,7 +407,7 @@ function teamNames(){var t=[];seats().forEach(function(s){if(t.indexOf(s.team)<0
 function cat(s){return s.team==="R&D"?"R&D":s.role==="leader"?"Team leaders":s.role==="management"?"Management":s.grade==="G8"?"Seniors":"Juniors and mid-level"}
 var CATS=["Team leaders","Seniors","Juniors and mid-level","R&D"];
 function canManage(c,pr){return !c.preview&&!!S.db&&!!S.me.canProj}
-function budgetCells(pr){var u=used(pr.id),b=+pr.hours||0,left=b-u.charged,pct=b?u.charged/b*100:0,cls=pct>=100?"bad":pct>=80?"warn":"good";
+function budgetCells(pr){var u=used(pr.id),b=budgetTotal(pr),left=b-u.charged,pct=b?u.charged/b*100:0,cls=pct>=100?"bad":pct>=80?"warn":"good";
   return {u:u,left:left,meter:'<div class="meter"><i><b class="'+cls+'" style="width:'+Math.min(100,Math.round(pct))+'%"></b></i><span>'+hrs(left)+' h</span></div>'}}
 function delivStats(pr){var d=pr.deliverables||[],done=d.filter(function(x){return x.status==="Issued"}).length,next=d.filter(function(x){return x.status!=="Issued"&&x.due}).map(function(x){return x.due}).sort()[0],cc=d.filter(function(x){return isBad(x.code)}).length;return {n:d.length,done:done,next:next,c:cc}}
 
@@ -419,7 +419,7 @@ function viewProjects(c){
   if(!list.length)h+='<div class="empty">'+(canManage(c,null)?"No projects yet. Create the first one to assign the team, hours and deliverables.":"You are not assigned to a project yet.")+'</div>';
   else h+='<div class="scroll"><table><thead><tr><th>Project</th><th>Project manager</th><th>Deliverables</th><th>Next due</th>'+(wide?'<th class="num">Budget</th><th class="num">Charged</th><th>Hours left</th>':"")+'<th></th></tr></thead><tbody>'+list.map(function(pr){var ds=delivStats(pr),pm=S.roster[pr.pm],b=budgetCells(pr);
     return '<tr class="'+(S.psel===pr.id?"sel":"")+(pr.status==="closed"?" vac":"")+'"><td><b>'+esc(pr.name)+'</b><span class="t2"><span class="mono">'+esc(pr.code||"")+'</span> '+esc((pr.depts||[]).join(", "))+(pr.status==="closed"?" · closed":"")+'</span></td><td>'+esc(pm?pm.name:"—")+'</td><td>'+ds.done+' / '+ds.n+(ds.c?' <span class="chip bad">'+ds.c+' coded '+esc(badCodes().join("/"))+'</span>':"")+'</td><td class="mono">'+esc(ds.next||"—")+'</td>'
-      +(wide?'<td class="num">'+hrs(+pr.hours||0)+'</td><td class="num">'+hrs(b.u.charged)+'</td><td>'+b.meter+'</td>':"")+'<td><button class="btn sm" data-popen="'+esc(pr.id)+'">Open</button></td></tr>'}).join("")+'</tbody></table></div>';
+      +(wide?'<td class="num">'+hrs(budgetTotal(pr))+'</td><td class="num">'+hrs(b.u.charged)+'</td><td>'+b.meter+'</td>':"")+'<td><button class="btn sm" data-popen="'+esc(pr.id)+'">Open</button></td></tr>'}).join("")+'</tbody></table></div>';
   h+='</section>';
   var pr=S.psel&&S.projects[S.psel];if(pr)h+=projDetail(c,pr,wide);
   if(c.eff==="management"){var g=cfg(),ro=canManage(c,null)?"":" disabled";
@@ -433,8 +433,9 @@ function projDetail(c,pr,wide){
   var h='<section class="sheet" id="pdetail"><h2><span class="mono">'+esc(pr.code||"")+'</span> '+esc(pr.name)+'<span class="sp"></span>'+(canManage(c,pr)?'<button class="btn sm" data-pedit="'+esc(pr.id)+'">Edit project</button>':"")+'<button class="btn sm" data-popen="">Close</button></h2>';
   h+=ptabs(pr);
   if(S.ptab==="deliv")return h+delivTab(c,pr)+'</section>';
-  if(S.ptab==="hours")return h+hoursTab(c,pr)+'</section>';
-  h+=wide?'<div class="tiles"><div><span class="lbl">Project hours</span><div class="big">'+hrs(+pr.hours||0)+'</div></div><div><span class="lbl">Normal logged</span><div class="big">'+hrs(b.u.n)+'</div></div><div><span class="lbl">Overtime × 2</span><div class="big">'+hrs(b.u.o)+' → '+hrs(b.u.o*2)+'</div></div><div><span class="lbl">Hours left</span><div class="big" style="color:var(--'+(b.left<0?"bad":"ink")+')">'+hrs(b.left)+'</div></div></div>'
+  if(S.ptab==="hours")return h+budgetBlock(c,pr)+'<h2 class="subh">Hours by department and task</h2>'+hoursTab(c,pr)+'</section>';
+  if(S.ptab==="vo")return h+voTab(c,pr)+'</section>';
+  h+=wide?'<div class="tiles"><div><span class="lbl">Project hours</span><div class="big">'+hrs(budgetTotal(pr))+'</div></div><div><span class="lbl">Normal logged</span><div class="big">'+hrs(b.u.n)+'</div></div><div><span class="lbl">Overtime × 2</span><div class="big">'+hrs(b.u.o)+' → '+hrs(b.u.o*2)+'</div></div><div><span class="lbl">Hours left</span><div class="big" style="color:var(--'+(b.left<0?"bad":"ink")+')">'+hrs(b.left)+'</div></div></div>'
     :'<div class="tiles"><div><span class="lbl">Deliverables issued</span><div class="big">'+ds.done+' / '+ds.n+'</div></div><div><span class="lbl">My approved hours</span><div class="big">'+hrs(mine)+'</div></div><div><span class="lbl">Start</span><div class="big" style="font-size:16px">'+esc(pr.start||"—")+'</div></div><div><span class="lbl">Finish</span><div class="big" style="font-size:16px">'+esc(pr.end||"—")+'</div></div></div>';
   h+='<div class="form"><div><span class="lbl">Project manager</span>'+esc(pm?pm.name:"—")+'</div><div><span class="lbl">Departments</span>'+esc((pr.depts||[]).join(", ")||"—")+'</div><div><span class="lbl">Time</span><span class="mono">'+esc(pr.start||"—")+' → '+esc(pr.end||"—")+'</span></div><div><span class="lbl">Status</span>'+esc(pr.status==="closed"?"Closed":"Active")+'</div><div><span class="lbl">Client</span>'+esc(pr.client||"—")+'</div><div><span class="lbl">Project number · duration</span><span class="mono">'+esc(pr.number||"—")+' · '+esc(pr.days===""||pr.days==null?"—":pr.days+" days")+'</span></div><div class="full"><span class="lbl">Scope</span>'+esc(pr.scope||"—")+'</div>';
   CATS.forEach(function(ct){var m=(pr.members||[]).map(function(id){return S.roster[id]}).filter(function(s){return s&&cat(s)===ct});if(!m.length)return;
@@ -444,60 +445,158 @@ function projDetail(c,pr,wide){
   if((pr.issues||[]).length)h+='<div class="scroll" style="border-top:1px solid var(--line)"><table><thead><tr><th>BIM issue</th><th>Date</th></tr></thead><tbody>'+pr.issues.map(function(i){return '<tr><td><span class="chip bad">BIM</span> '+esc(i.note||"")+'</td><td class="mono">'+esc(i.date||"")+'</td></tr>'}).join("")+'</tbody></table></div>';
   return h+'</section>'}
 
+/* ----- project form, department hour budgets, alerts, justifications and variation orders ----- */
+var LEVELS=[75,85,95,100];
+function addDays(s,n){if(!s)return "";var a=s.split("-");return iso(new Date(+a[0],+a[1]-1,+a[2]+n))}
+function finishOf(start,days){return start&&+days>0?addDays(start,+days-1):""}
+function seatByTitle(re){return seats().filter(function(s){return !s.vacant&&re.test(s.title||"")})[0]}
+function deptLeader(d){return seats().filter(function(s){return s.team===d&&s.role==="leader"&&!s.vacant&&!/senior/i.test(s.title||"")})[0]||seats().filter(function(s){return s.team===d&&s.role==="leader"&&!s.vacant})[0]}
+function pmoSeats(pr){var out=[];if(pr.pm)out.push(pr.pm);var m=seatByTitle(/Projects Delivery/i);if(m&&out.indexOf(m.id)<0)out.push(m.id);return out}
+function execSeats(){return [seatByTitle(/Chief Operating Officer/i),seatByTitle(/Chief Executive Officer/i)].filter(Boolean).map(function(s){return s.id})}
+function vos(pr){return pr.vos||[]}
+function voHours(pr,dept){return vos(pr).filter(function(v){return v.status==="Approved"&&(dept==null||v.dept===dept)}).reduce(function(s,v){return s+(+v.hours||0)},0)}
+function budgetTotal(pr){return (+pr.hours||0)+voHours(pr)}
+function budgetDept(pr,d){return (+((pr.deptHours||{})[d])||0)+voHours(pr,d)}
+/* Approved hours per department: approved weeks once, approved overtime twice. */
+function deptUsed(pr){var out={};function add(d,n,o){var x=out[d]||(out[d]={n:0,o:0,charged:0});x.n+=n;x.o+=o;x.charged+=n+2*o}
+  Object.keys(S.approvals).forEach(function(seat){var a=S.approvals[seat]||{},s=S.roster[(S.links[seat]||{}).seat||seat],d=s?s.team:"Unassigned";
+    Object.keys(a.weeks||{}).forEach(function(w){var x=a.weeks[w];if(x.status==="approved"&&x.totals&&x.totals[pr.id])add(d,+x.totals[pr.id].n||0,0)});
+    Object.keys(a.ot||{}).forEach(function(id){var x=a.ot[id];if(x.status==="approved"&&x.p===pr.id)add(d,0,+x.h||0)})});
+  return out}
+function pctBand(p){return p>=100?"bad":p>=85?"warn":p>=75?"acc":"good"}
+function levelOf(p){var l=0;LEVELS.forEach(function(x){if(p>=x)l=x});return l}
+function justs(pr){return ((S.projlog[pr.id]||{}).justifications)||[]}
+/* A department over budget needs a justification from its team leader and from the PMO. */
+function needsJust(pr,d){var used=(deptUsed(pr)[d]||{charged:0}).charged,b=budgetDept(pr,d);if(!b||used<=b)return null;
+  var j=justs(pr).filter(function(x){return x.dept===d&&x.budget===b}),lead=deptLeader(d);
+  return {leader:!j.some(function(x){return x.role==="leader"}),pmo:!j.some(function(x){return x.role==="pmo"}),leaderSeat:lead&&lead.id,used:used,budget:b}}
+/* Alerts at 75, 85, 95 and 100% of the hours, for the people each one concerns. */
+function projAlerts(seatId){var out=[];if(!seatId)return out;
+  projects().forEach(function(pr){if(pr.status==="closed")return;var ex=execSeats(),pm=pmoSeats(pr),du=deptUsed(pr),tot=0;
+    Object.keys(du).forEach(function(d){tot+=du[d].charged});
+    var bt=budgetTotal(pr);if(bt){var p=tot/bt*100,l=levelOf(p);if(l&&(pm.indexOf(seatId)>=0||ex.indexOf(seatId)>=0))out.push({id:pr.id+"|*|"+l+"|"+bt,pr:pr,dept:"",level:l,pct:p,used:tot,budget:bt})}
+    (pr.depts||[]).forEach(function(d){var b=budgetDept(pr,d);if(!b)return;var u=(du[d]||{charged:0}).charged,p=u/b*100,l=levelOf(p);if(!l)return;var ld=deptLeader(d);
+      if((ld&&ld.id===seatId)||pm.indexOf(seatId)>=0||ex.indexOf(seatId)>=0)out.push({id:pr.id+"|"+d+"|"+l+"|"+b,pr:pr,dept:d,level:l,pct:p,used:u,budget:b})})});
+  return out.sort(function(a,b){return b.pct-a.pct})}
+function alertText(a){return (a.dept?a.dept+" on ":"")+(a.pr.code?a.pr.code+" ":"")+a.pr.name+" has used "+Math.round(a.pct)+"% of its hours ("+hrs(a.used)+" of "+hrs(a.budget)+" h)"+(a.level>=100?" — over budget.":".")}
+function readAlerts(){try{return JSON.parse(localStorage.getItem("tr-alerts-read")||"{}")}catch(e){return {}}}
+function markAlerts(ids){var r=readAlerts();ids.forEach(function(i){r[i]=1});try{localStorage.setItem("tr-alerts-read",JSON.stringify(r))}catch(e){}}
+
 function projForm(c){
-  var p=S.pedit,tn=teamNames(),inpost=seats().filter(function(s){return !s.vacant});
-  function sel(v,opts){return opts.map(function(o){return '<option'+(o===(v||"")?" selected":"")+'>'+esc(o)+'</option>'}).join("")}
-  var h='<section class="sheet" id="pform"><h2>'+(p._new?"New project":"Edit project")+'</h2><div class="form">'
-   +'<label class="f"><span class="lbl">Project name</span><input type="text" id="pf-name" maxlength="120" value="'+esc(p.name||"")+'"></label>'
-   +'<label class="f"><span class="lbl">Project code</span><input type="text" id="pf-code" maxlength="30" value="'+esc(p.code||"")+'"></label>'
+  var p=S.pedit,tn=teamNames(),inpost=seats().filter(function(s){return !s.vacant}),dep=p.depts||[];
+  function inDept(s){return dep.indexOf(s.team)>=0}
+  var sec=function(t){return '<h2 class="subh">'+t+'</h2>'};
+  var fin=finishOf(p.start,p.days),alloc=dep.reduce(function(s,d){return s+(+((p.deptHours||{})[d])||0)},0);
+  var h='<section class="sheet" id="pform"><h2>'+(p._new?"New project":"Edit project")+'</h2>'+sec("1 · Project")+'<div class="form">'
+   +'<label class="f"><span class="lbl">Project name *</span><input type="text" id="pf-name" maxlength="120" value="'+esc(p.name||"")+'"></label>'
+   +'<label class="f"><span class="lbl">Project code</span><input type="text" id="pf-code" maxlength="30" placeholder="AZ-27" value="'+esc(p.code||"")+'"></label>'
    +'<label class="f"><span class="lbl">Project number</span><input type="text" id="pf-number" maxlength="30" placeholder="2027-001" value="'+esc(p.number||"")+'"></label>'
    +'<label class="f"><span class="lbl">Client</span><input type="text" id="pf-client" maxlength="120" value="'+esc(p.client||"")+'"></label>'
-   +'<label class="f"><span class="lbl">Project duration (days)</span><input type="number" min="0" step="1" id="pf-days" value="'+esc(p.days==null?"":p.days)+'"></label>'
    +'<label class="f full"><span class="lbl">Project scope</span><textarea id="pf-scope" maxlength="1500" rows="3">'+esc(p.scope||"")+'</textarea></label>'
-   +'<div class="full"><span class="lbl">Departments</span><div class="cks">'+tn.map(function(t){return '<label class="ck"><input type="checkbox" data-pd="'+esc(t)+'"'+((p.depts||[]).indexOf(t)>=0?" checked":"")+'>'+esc(t)+'</label>'}).join("")+'</div></div>'
-   +'<label class="f"><span class="lbl">Total hours of project</span><input type="number" min="0" step="1" id="pf-hours" value="'+esc(p.hours==null?"":p.hours)+'"></label>'
-   +'<label class="f"><span class="lbl">Project manager</span><select id="pf-pm"><option value="">Choose…</option>'+inpost.map(function(s){return '<option value="'+esc(s.id)+'"'+(p.pm===s.id?" selected":"")+'>'+esc(s.name)+' — '+esc(s.title)+'</option>'}).join("")+'</select></label>'
    +'<label class="f"><span class="lbl">Start date</span><input type="date" id="pf-start" value="'+esc(p.start||"")+'"></label>'
-   +'<label class="f"><span class="lbl">Finish date</span><input type="date" id="pf-end" value="'+esc(p.end||"")+'"></label>';
-  CATS.forEach(function(ct){var m=inpost.filter(function(s){return cat(s)===ct});if(!m.length)return;
-    h+='<div class="full"><span class="lbl">'+ct+'</span><div class="cks">'+m.map(function(s){return '<label class="ck"><input type="checkbox" data-pm="'+esc(s.id)+'"'+((p.members||[]).indexOf(s.id)>=0?" checked":"")+'>'+esc(s.name)+(ct==="R&D"?"":' <span class="t2" style="display:inline">'+esc(s.team)+'</span>')+'</label>'}).join("")+'</div></div>'});
-  h+='<label class="f"><span class="lbl">Status</span><select id="pf-status"><option value="active"'+(p.status!=="closed"?" selected":"")+'>Active</option><option value="closed"'+(p.status==="closed"?" selected":"")+'>Closed</option></select></label></div>';
-  h+='<h2 style="font:600 13px var(--cond);letter-spacing:.08em;text-transform:uppercase;margin:0;padding:10px 16px;border-block:1px solid var(--line);color:var(--muted)">Deliverables and drawings</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Department</th><th>Due date</th><th>Status</th><th>Review code</th><th>Code date</th><th></th></tr></thead><tbody>'
-   +(p.deliverables||[]).map(function(d,i){return '<tr><td><input class="rowin" type="text" maxlength="140" data-di="'+i+'" data-df="name" value="'+esc(d.name||"")+'" aria-label="Deliverable name"></td><td><select data-di="'+i+'" data-df="dept" aria-label="Department">'+sel(d.dept,[""].concat(tn))+'</select></td><td><input type="date" data-di="'+i+'" data-df="due" value="'+esc(d.due||"")+'" aria-label="Due date"></td><td><select data-di="'+i+'" data-df="status" aria-label="Status">'+sel(d.status||"Planned",["Planned","In progress","Issued"])+'</select></td><td><select data-di="'+i+'" data-df="code" aria-label="Review code">'+sel(d.code,[""].concat(CODES))+'</select></td><td><input type="date" data-di="'+i+'" data-df="codeDate" value="'+esc(d.codeDate||"")+'" aria-label="Code date"></td><td><button class="btn sm" data-prem="deliverables" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
-   +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="deliverables">Add deliverable</button> <span class="hint" style="color:var(--muted);font-size:13px">A drawing coded C takes points off the department’s team leader and team for the month of the code date.</span></div>';
-  h+='<h2 style="font:600 13px var(--cond);letter-spacing:.08em;text-transform:uppercase;margin:0;padding:10px 16px;border-block:1px solid var(--line);color:var(--muted)">BIM issues</h2><div class="scroll"><table><thead><tr><th>Date</th><th>What happened</th><th></th></tr></thead><tbody>'
+   +'<label class="f"><span class="lbl">Duration (days)</span><input type="number" min="1" step="1" id="pf-days" value="'+esc(p.days==null?"":p.days)+'"></label>'
+   +'<div class="full finish">'+(fin?'Finishes on <b class="mono">'+esc(fin)+'</b>':'Enter the start date and duration; the finish date is worked out for you.')+'</div>'
+   +'<label class="f"><span class="lbl">Project manager</span><select id="pf-pm"><option value="">Choose…</option>'+inpost.filter(function(s){return s.role!=="user"||/project/i.test(s.title)}).map(function(s){return '<option value="'+esc(s.id)+'"'+(p.pm===s.id?" selected":"")+'>'+esc(s.name)+' — '+esc(s.title)+'</option>'}).join("")+'</select></label>'
+   +'<label class="f"><span class="lbl">Status</span><select id="pf-status"><option value="active"'+(p.status!=="closed"?" selected":"")+'>Active</option><option value="closed"'+(p.status==="closed"?" selected":"")+'>Closed</option></select></label></div>';
+  h+=sec("2 · Departments and hours")+'<div class="form"><div class="full"><span class="lbl">Departments on this project</span><div class="cks">'+tn.map(function(t){return '<label class="ck"><input type="checkbox" data-pd="'+esc(t)+'"'+(dep.indexOf(t)>=0?" checked":"")+'>'+esc(t)+'</label>'}).join("")+'</div></div>'
+   +'<label class="f"><span class="lbl">Total hours of project *</span><input type="number" min="0" step="1" id="pf-hours" value="'+esc(p.hours==null?"":p.hours)+'"></label>'
+   +'<div class="f"><span class="lbl">Allocated to departments</span><div class="alloc '+(+p.hours&&alloc!==+p.hours?"warnt":"")+'">'+hrs(alloc)+' of '+hrs(+p.hours||0)+' h'+(+p.hours&&alloc!==+p.hours?" — the department hours should add up to the total":"")+'</div></div>'
+   +(dep.length?'<div class="full dh">'+dep.map(function(d){return '<label class="f"><span class="lbl">'+esc(d)+' hours</span><input type="number" min="0" step="1" data-ph="'+esc(d)+'" value="'+esc((p.deptHours||{})[d]==null?"":p.deptHours[d])+'"></label>'}).join("")+'</div>':'<p class="full hint0">Tick the departments first; then set the hours for each one.</p>')+'</div>';
+  h+=sec("3 · Team")+'<div class="form">';
+  if(!dep.length)h+='<p class="full hint0">Tick the departments first; the people of those departments appear here.</p>';
+  else{
+    var leads=inpost.filter(function(s){return inDept(s)&&cat(s)==="Team leaders"}),seniors=inpost.filter(function(s){return inDept(s)&&cat(s)==="Seniors"}),
+      jun=inpost.filter(function(s){return inDept(s)&&(cat(s)==="Juniors and mid-level"||cat(s)==="R&D")}),chosen=jun.filter(function(s){return (p.members||[]).indexOf(s.id)>=0}),free=jun.filter(function(s){return (p.members||[]).indexOf(s.id)<0});
+    h+='<div class="full"><span class="lbl">Team leaders</span><div class="cks">'+(leads.length?leads.map(function(s){return '<label class="ck"><input type="checkbox" data-pm="'+esc(s.id)+'"'+((p.members||[]).indexOf(s.id)>=0?" checked":"")+'>'+esc(s.name)+' <span class="t2" style="display:inline">'+esc(s.team)+'</span></label>'}).join(""):'<span class="t2">No team leader in post in these departments.</span>')+'</div></div>';
+    if(seniors.length)h+='<div class="full"><span class="lbl">Seniors</span><div class="cks">'+seniors.map(function(s){return '<label class="ck"><input type="checkbox" data-pm="'+esc(s.id)+'"'+((p.members||[]).indexOf(s.id)>=0?" checked":"")+'>'+esc(s.name)+' <span class="t2" style="display:inline">'+esc(s.team)+'</span></label>'}).join("")+'</div></div>';
+    h+='<div class="full"><span class="lbl">Juniors and mid-level engineers</span><div class="addrow"><select id="pf-jr" aria-label="Add an engineer"><option value="">Choose an engineer to add…</option>'+free.map(function(s){return '<option value="'+esc(s.id)+'">'+esc(s.name)+' — '+esc(s.title)+'</option>'}).join("")+'</select><button class="btn sm" data-jradd="1">Add</button></div><div class="chips">'+chosen.map(function(s){return '<span class="chip pick">'+esc(s.name)+' <button type="button" data-jrrem="'+esc(s.id)+'" aria-label="Remove '+esc(s.name)+'">×</button></span>'}).join("")+'</div></div>';
+  }
+  h+='</div>'+sec("4 · Deliverables")+'<div class="scroll"><table><thead><tr><th>Deliverable / drawing</th><th>Department</th><th>Due date</th><th></th></tr></thead><tbody>'
+   +(p.deliverables||[]).map(function(d,i){return '<tr><td><input class="rowin" type="text" maxlength="140" data-di="'+i+'" data-df="name" value="'+esc(d.name||"")+'" aria-label="Deliverable name"></td><td><select data-di="'+i+'" data-df="dept" aria-label="Department">'+[""].concat(dep.length?dep:tn).map(function(o){return '<option'+(o===(d.dept||"")?" selected":"")+'>'+esc(o)+'</option>'}).join("")+'</select></td><td><input type="date" data-di="'+i+'" data-df="due" value="'+esc(d.due||"")+'" aria-label="Due date"></td><td><button class="btn sm" data-prem="deliverables" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
+   +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="deliverables">Add deliverable</button> <span class="hint0">Issue dates and review codes are recorded later in the project’s Deliverable tracker tab.</span></div>';
+  h+=sec("5 · BIM issues")+'<div class="scroll"><table><thead><tr><th>Date</th><th>What happened</th><th></th></tr></thead><tbody>'
    +(p.issues||[]).map(function(x,i){return '<tr><td><input type="date" data-ii="'+i+'" data-if="date" value="'+esc(x.date||"")+'" aria-label="Issue date"></td><td><input class="rowin" type="text" maxlength="240" data-ii="'+i+'" data-if="note" value="'+esc(x.note||"")+'" aria-label="Issue description"></td><td><button class="btn sm" data-prem="issues" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
-   +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="issues">Add BIM issue</button> <span class="hint" style="color:var(--muted);font-size:13px">A BIM issue takes points off everyone on the project, the project manager and the COO.</span></div>';
+   +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="issues">Add BIM issue</button> <span class="hint0">A BIM issue takes points off everyone on the project, the project manager and the COO.</span></div>';
   return h+'<div class="actions"><button class="btn pri" data-psave="1">Save project</button><button class="btn" data-pcancel="1">Cancel</button></div></section>'}
 
 function collectForm(){var p=S.pedit,f=$("#pform");if(!p||!f)return;
-  p.name=$("#pf-name").value.trim();p.number=$("#pf-number").value.trim();p.client=$("#pf-client").value.trim();p.days=$("#pf-days").value===""?"":Math.max(0,+$("#pf-days").value||0);p.code=$("#pf-code").value.trim();p.scope=$("#pf-scope").value.trim();
-  p.hours=$("#pf-hours").value===""?0:Math.max(0,+$("#pf-hours").value||0);p.pm=$("#pf-pm").value;p.start=$("#pf-start").value;p.end=$("#pf-end").value;p.status=$("#pf-status").value;
+  p.name=$("#pf-name").value.trim();p.code=$("#pf-code").value.trim();p.number=$("#pf-number").value.trim();p.client=$("#pf-client").value.trim();p.scope=$("#pf-scope").value.trim();
+  p.start=$("#pf-start").value;p.days=$("#pf-days").value===""?"":Math.max(1,Math.round(+$("#pf-days").value||1));p.end=finishOf(p.start,p.days);
+  p.hours=$("#pf-hours").value===""?"":Math.max(0,+$("#pf-hours").value||0);p.pm=$("#pf-pm").value;p.status=$("#pf-status").value;
   p.depts=[];f.querySelectorAll("[data-pd]").forEach(function(x){if(x.checked)p.depts.push(x.dataset.pd)});
-  p.members=[];f.querySelectorAll("[data-pm]").forEach(function(x){if(x.checked)p.members.push(x.dataset.pm)});
+  p.deptHours=p.deptHours||{};f.querySelectorAll("[data-ph]").forEach(function(x){p.deptHours[x.dataset.ph]=x.value===""?"":Math.max(0,+x.value||0)});
+  var keep=(p.members||[]).filter(function(id){var s=S.roster[id];return s&&p.depts.indexOf(s.team)>=0});
+  f.querySelectorAll("[data-pm]").forEach(function(x){var i=keep.indexOf(x.dataset.pm);if(x.checked&&i<0)keep.push(x.dataset.pm);if(!x.checked&&i>=0)keep.splice(i,1)});
+  p.members=keep;
   f.querySelectorAll("[data-di]").forEach(function(x){var d=(p.deliverables||[])[+x.dataset.di];if(d)d[x.dataset.df]=x.value});
   f.querySelectorAll("[data-ii]").forEach(function(x){var d=(p.issues||[])[+x.dataset.ii];if(d)d[x.dataset.if]=x.value})}
 function saveProject(){var c=ctx();collectForm();var p=S.pedit;if(!p)return;
   if(!p.name){toast("Give the project a name.");return}
-  if(!canManage(c,p._new?null:S.projects[p.id])&&!canManage(c,p)){toast("Only management or the project manager can save this project.");return}
-  var today=iso(new Date());
-  var doc={id:p.id,name:p.name,code:p.code||"",number:p.number||"",client:p.client||"",days:p.days===""||p.days==null?"":+p.days,scope:p.scope||"",depts:p.depts||[],hours:+p.hours||0,pm:p.pm||"",start:p.start||"",end:p.end||"",status:p.status==="closed"?"closed":"active",members:p.members||[],
-    deliverables:(p.deliverables||[]).filter(function(d){return String(d.name||"").trim()}).map(function(d){return {name:d.name.trim(),dept:d.dept||"",due:d.due||"",status:d.status||"Planned",issued:d.status==="Issued"?(d.issued||today):"",rev:d.rev||"",code:d.code||"",codeDate:d.code?(d.codeDate||today):""}}),
+  if(!canManage(c,null)){toast("Your role cannot save projects.");return}
+  if(!p.start||!p.days){toast("Enter the start date and the duration in days.");return}
+  if(!(+p.hours>0)){toast("Enter the total hours of the project.");return}
+  var today=iso(new Date()),dh={};(p.depts||[]).forEach(function(d){dh[d]=+((p.deptHours||{})[d])||0});
+  var doc={id:p.id,name:p.name,code:p.code||"",number:p.number||"",client:p.client||"",scope:p.scope||"",start:p.start,days:+p.days,end:finishOf(p.start,p.days),
+    depts:p.depts||[],hours:+p.hours,deptHours:dh,pm:p.pm||"",status:p.status==="closed"?"closed":"active",members:p.members||[],vos:p.vos||[],
+    deliverables:(p.deliverables||[]).filter(function(d){return String(d.name||"").trim()}).map(function(d){return {name:d.name.trim(),dept:d.dept||"",due:d.due||"",status:d.status||"Planned",issued:d.issued||"",rev:d.rev||"",code:d.code||"",codeDate:d.codeDate||""}}),
     issues:(p.issues||[]).filter(function(x){return String(x.note||"").trim()}).map(function(x){return {date:x.date||today,note:x.note.trim()}}),
     updatedBy:S.me.id,updatedAt:new Date().toISOString()};
   S.pedit=null;S.psel=doc.id;
   write(function(){return S.db.doc("projects/"+doc.id).set(doc)},"Project saved.")}
 
+/* ----- Hours tab: budget by department, alerts and justifications ----- */
+function budgetBlock(c,pr){
+  var du=deptUsed(pr),tot=0,deps=(pr.depts||[]).slice();Object.keys(du).forEach(function(d){tot+=du[d].charged;if(deps.indexOf(d)<0)deps.push(d)});
+  var bt=budgetTotal(pr),pt=bt?tot/bt*100:0,vo=voHours(pr);
+  var h='<div class="tiles"><div><span class="lbl">Total hours (with approved VOs)</span><div class="big">'+hrs(bt)+'</div>'+(vo?'<p class="hint0">'+hrs(+pr.hours||0)+' + '+hrs(vo)+' from VOs</p>':"")+'</div><div><span class="lbl">Used so far</span><div class="big">'+hrs(tot)+'</div><p class="hint0">approved timesheets, overtime × 2</p></div><div><span class="lbl">Left</span><div class="big" style="color:var(--'+(bt-tot<0?"bad":"ink")+')">'+hrs(bt-tot)+'</div></div><div><span class="lbl">Used</span>'+gauge(pt)+'</div></div>';
+  h+='<div class="scroll"><table><thead><tr><th>Department</th><th class="num">Budget h</th><th class="num">Normal h</th><th class="num">Overtime h</th><th class="num">Used h</th><th>Progress</th><th>Status</th></tr></thead><tbody>'+deps.map(function(d){var x=du[d]||{n:0,o:0,charged:0},b=budgetDept(pr,d),p=b?x.charged/b*100:0,nj=needsJust(pr,d);
+    return '<tr><td><b>'+esc(d)+'</b>'+(voHours(pr,d)?'<span class="t2">incl. '+hrs(voHours(pr,d))+' h from VOs</span>':"")+'</td><td class="num">'+hrs(b)+'</td><td class="num">'+hrs(x.n)+'</td><td class="num">'+hrs(x.o)+'</td><td class="num">'+hrs(x.charged)+'</td><td>'+(b?'<div class="meter"><i><b class="'+pctBand(p)+'" style="width:'+Math.min(100,Math.round(p))+'%"></b></i><span>'+Math.round(p)+'%</span></div>':'<span class="t2">No budget set</span>')+'</td><td>'+(nj?'<span class="chip bad">Over budget</span>'+((nj.leader||nj.pmo)?'<span class="t2">Waiting for '+[nj.leader?"team leader":"",nj.pmo?"PMO":""].filter(Boolean).join(" and ")+' justification</span>':'<span class="t2">Justified</span>'):b&&p>=75?'<span class="chip '+pctBand(p)+'">'+levelOf(p)+'% reached</span>':'<span class="chip good">On track</span>')+'</td></tr>'}).join("")+'</tbody></table></div>';
+  var over=deps.map(function(d){return [d,needsJust(pr,d)]}).filter(function(x){return x[1]}),pmo=pmoSeats(pr),can=!c.preview&&!!S.db;
+  over.forEach(function(x){var d=x[0],nj=x[1],isLead=c.mine&&nj.leaderSeat===c.mine,isPmo=c.mine&&pmo.indexOf(c.mine)>=0,role=isLead&&nj.leader?"leader":isPmo&&nj.pmo?"pmo":"";
+    if(role&&can)h+='<div class="justbox"><b>'+esc(d)+' is over its hours ('+hrs(nj.used)+' of '+hrs(nj.budget)+' h).</b> As '+(role==="leader"?"the department’s team leader":"the PMO")+', explain why and what happens next.<textarea id="jt-'+esc(d)+'" rows="2" maxlength="800" placeholder="Reason for the extra hours, and the plan"></textarea><button class="btn sm pri" data-just="'+esc(d)+'" data-role="'+role+'">Send justification</button></div>'});
+  var js=justs(pr);if(js.length)h+='<h2 class="subh">Justifications</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Department</th><th>From</th><th>At</th><th>Reason</th></tr></thead><tbody>'+js.slice().reverse().map(function(j){var s=S.roster[j.seat];return '<tr><td class="mono">'+esc(String(j.at).slice(0,10))+'</td><td>'+esc(j.dept)+'</td><td>'+esc(s?s.name:"—")+'<span class="t2">'+(j.role==="pmo"?"PMO":"Team leader")+'</span></td><td class="mono">'+hrs(j.used)+' / '+hrs(j.budget)+' h</td><td>'+esc(j.text)+'</td></tr>'}).join("")+'</tbody></table></div>';
+  return h}
+function gauge(p){var v=Math.max(0,Math.min(100,p)),cls=pctBand(p);return '<div class="gauge '+cls+'"><i style="width:'+v+'%"></i>'+LEVELS.map(function(l){return '<s style="left:'+Math.min(l,99.5)+'%" title="'+l+'%"></s>'}).join("")+'</div><div class="big" style="font-size:18px">'+Math.round(p)+'%</div>'}
+function saveJust(pr,d,role){var t=$("#jt-"+d);if(!t||!t.value.trim()){toast("Write the reason first.");return}var nj=needsJust(pr,d);if(!nj)return;
+  var doc=clone(S.projlog[pr.id]);doc.justifications=doc.justifications||[];doc.justifications.push({dept:d,role:role,seat:ctx().mine,text:t.value.trim().slice(0,800),used:nj.used,budget:nj.budget,at:new Date().toISOString()});
+  write(function(){return S.db.doc("projlog/"+pr.id).set(doc)},"Justification sent.")}
+
+/* ----- Variation orders ----- */
+function canApproveVO(){return S.me.role==="admin"||S.me.role==="executive"}
+function voTab(c,pr){
+  var can=canManage(c,pr),list=vos(pr).slice().sort(function(a,b){return String(b.date).localeCompare(String(a.date))}),deps=pr.depts||[];
+  var h='<div class="tiles"><div><span class="lbl">Original hours</span><div class="big">'+hrs(+pr.hours||0)+'</div></div><div><span class="lbl">Approved VO hours</span><div class="big">+'+hrs(voHours(pr))+'</div></div><div><span class="lbl">Total now</span><div class="big">'+hrs(budgetTotal(pr))+'</div></div><div><span class="lbl">Pending VOs</span><div class="big">'+list.filter(function(v){return v.status==="Pending"}).length+'</div></div></div>';
+  h+='<div class="scroll"><table><thead><tr><th>VO</th><th>Date</th><th>Department</th><th>Description and reason</th><th class="num">Hours</th><th>Status</th><th></th></tr></thead><tbody>'+(list.length?list.map(function(v){var cls=v.status==="Approved"?"good":v.status==="Rejected"?"bad":"warn";
+    return '<tr><td><b class="mono">'+esc(v.no||"")+'</b></td><td class="mono">'+esc(v.date||"")+'</td><td>'+esc(v.dept||"Whole project")+'</td><td>'+esc(v.desc||"")+'</td><td class="num">+'+hrs(+v.hours||0)+'</td><td><span class="chip '+cls+'">'+esc(v.status)+'</span>'+(v.decidedBy&&S.roster[v.decidedBy]?'<span class="t2">'+esc(S.roster[v.decidedBy].name)+'</span>':"")+'</td><td>'+(v.status==="Pending"&&canApproveVO()&&!c.preview?'<button class="btn sm pri" data-vodec="Approved" data-vo="'+esc(v.id)+'">Approve</button> <button class="btn sm" data-vodec="Rejected" data-vo="'+esc(v.id)+'">Reject</button>':"")+'</td></tr>'}).join(""):'<tr><td colspan="7" style="color:var(--muted)">No variation orders yet.</td></tr>')+'</tbody></table></div>';
+  if(can)h+='<h2 class="subh">New variation order</h2><div class="form"><label class="f"><span class="lbl">VO number</span><input type="text" id="vo-no" maxlength="30" placeholder="VO-01"></label><label class="f"><span class="lbl">Date</span><input type="date" id="vo-date" value="'+iso(new Date())+'"></label>'
+    +'<label class="f"><span class="lbl">Department</span><select id="vo-dept"><option value="">Whole project</option>'+deps.map(function(d){return '<option>'+esc(d)+'</option>'}).join("")+'</select></label><label class="f"><span class="lbl">Extra hours</span><input type="number" min="1" step="1" id="vo-hours"></label>'
+    +'<label class="f full"><span class="lbl">Description and reason (what changed in the scope)</span><textarea id="vo-desc" rows="3" maxlength="1000"></textarea></label><div class="full"><button class="btn pri" data-voadd="1">Submit VO</button> <span class="hint0">'+(canApproveVO()?"You can approve it straight after.":"The CEO or COO approves it; the hours are added to the budget once approved.")+'</span></div></div>';
+  return h}
+function saveVOs(pr,mut,msg){var doc=clone(pr);doc.vos=doc.vos||[];if(mut(doc.vos)===false)return;doc.updatedBy=S.me.id;doc.updatedAt=new Date().toISOString();write(function(){return S.db.doc("projects/"+doc.id).set(doc)},msg)}
+function voClick(t,d){var pr=S.psel&&S.projects[S.psel];if(!pr)return false;
+  if(d.voadd){var h=+$("#vo-hours").value,desc=$("#vo-desc").value.trim();if(!(h>0)||!desc){toast("Enter the extra hours and the reason.");return true}
+    var v={id:newId(),no:$("#vo-no").value.trim(),date:$("#vo-date").value||iso(new Date()),dept:$("#vo-dept").value,hours:h,desc:desc.slice(0,1000),status:"Pending",by:ctx().mine||"",at:new Date().toISOString()};
+    saveVOs(pr,function(a){a.push(v)},"VO submitted.");return true}
+  if(d.vodec){var id=d.vo;saveVOs(pr,function(a){var v=a.filter(function(x){return x.id===id})[0];if(!v)return false;v.status=d.vodec;v.decidedBy=ctx().mine||"";v.decidedAt=new Date().toISOString()},d.vodec==="Approved"?"VO approved: hours added to the budget.":"VO rejected.");return true}
+  if(d.just){saveJust(pr,d.just,d.role);return true}
+  return false}
+function formClick(t,d){
+  if(d.jradd){collectForm();var v=$("#pf-jr").value;if(!v){toast("Choose an engineer from the list.");return true}S.pedit.members.push(v);render();return true}
+  if(d.jrrem){collectForm();S.pedit.members=S.pedit.members.filter(function(x){return x!==d.jrrem});render();return true}
+  return false}
+
 function projClick(t,d){
+  if(formClick(t,d))return true;
   if(delivClick(t,d))return true;
+  if(voClick(t,d))return true;
   if(d.wk){var w=wkShift(S.week,+d.wk);if(w<=wkStart(new Date())){S.week=w;S.tform=null;render()}return true}
   if(timeClick(t,d))return true;
   if(d.topen!==undefined){S.tsel=d.topen||null;render();var e=$("#tdetail");if(e)e.scrollIntoView({block:"start"});return true}
   if(d.tapp){var n=$("#tnote")?$("#tnote").value:"";if(d.tapp==="returned"&&!n.trim()){toast("Add a comment so the engineer knows what to correct.");return true}approveTime(S.tsel,d.tapp,n);return true}
   if(d.popen!==undefined){S.psel=d.popen||null;S.dedit=null;render();var e2=$("#pdetail");if(e2)e2.scrollIntoView({block:"start"});return true}
-  if(d.pnew){S.pedit={_new:true,id:"p"+Date.now().toString(36),name:"",code:"",scope:"",depts:[],hours:"",pm:"",start:"",end:"",status:"active",members:[],deliverables:[],issues:[]};render();return true}
+  if(d.pnew){S.pedit={_new:true,id:"p"+Date.now().toString(36),name:"",code:"",scope:"",depts:[],hours:"",deptHours:{},pm:"",start:"",days:"",end:"",status:"active",members:[],deliverables:[],issues:[],vos:[]};render();return true}
   if(d.pedit){var pr=S.projects[d.pedit];if(pr){S.pedit=clone(pr);S.pedit.deliverables=S.pedit.deliverables||[];S.pedit.issues=S.pedit.issues||[];render()}return true}
-  if(d.padd){collectForm();S.pedit[d.padd].push(d.padd==="issues"?{date:iso(new Date()),note:""}:{name:"",dept:"",due:"",status:"Planned",code:"",codeDate:""});render();return true}
+  if(d.padd){collectForm();S.pedit[d.padd].push(d.padd==="issues"?{date:iso(new Date()),note:""}:{name:"",dept:"",due:"",status:"Planned"});render();return true}
   if(d.prem){collectForm();S.pedit[d.prem].splice(+d.idx,1);render();return true}
   if(d.psave){saveProject();return true}
   if(d.pcancel){S.pedit=null;render();return true}
@@ -516,7 +615,7 @@ var CODES=["A","B","C","D","Rejected"];
 /* Review codes that take KPI points off; set under Projects, Rules. */
 function badCodes(){var c=S.config.main&&S.config.main.penaltyCodes;return c&&c.length?c:["C"]}
 function isBad(code){return badCodes().indexOf(code)>=0}
-function ptabs(pr){var cur=S.ptab||"overview";return '<nav class="tabs" style="margin:0;padding:0 8px" aria-label="Project sections">'+[["overview","Overview"],["deliv","Deliverables and code tracker"],["hours","Hours breakdown"]].map(function(x){return '<a href="#projects" data-ptab="'+x[0]+'"'+(x[0]===cur?' aria-current="page"':"")+'>'+x[1]+'</a>'}).join("")+'</nav>'}
+function ptabs(pr){var cur=S.ptab||"overview";return '<nav class="ptabs" aria-label="Project sections">'+[["overview","Overview"],["deliv","Deliverable tracker"],["hours","Hours and budget"],["vo","Variation orders"]].map(function(x){return '<a href="#projects" data-ptab="'+x[0]+'"'+(x[0]===cur?' aria-current="page"':"")+'>'+x[1]+'</a>'}).join("")+'</nav>'}
 /* Who a C code on this deliverable counts against: the department's team leader and that department's members on the project. */
 function hitBy(pr,d){return seats().filter(function(s){return !s.vacant&&s.team===d.dept&&((pr.members||[]).indexOf(s.id)>=0||s.role==="leader")})}
 /* Figures the KPI cards can use: first-time-right = reviewed drawings coded A or B; on time = issued on or before the due date. */
@@ -533,7 +632,7 @@ function codeChip(d){return d.code?'<span class="chip '+(isBad(d.code)||d.code==
 function delivTab(c,pr){
   var ds=pr.deliverables||[],can=canManage(c,pr),today=iso(new Date()),g=cfg(),tn=teamNames();
   var late=ds.filter(function(d){return d.status!=="Issued"&&d.due&&d.due<today}).length,issued=ds.filter(function(d){return d.status==="Issued"}).length;
-  var h='<div class="tiles"><div><span class="lbl">Deliverables</span><div class="big">'+ds.length+'</div></div><div><span class="lbl">Issued</span><div class="big">'+issued+' / '+ds.length+'</div></div><div><span class="lbl">Late</span><div class="big" style="color:var(--'+(late?"bad":"ink")+')">'+late+'</div></div><div><span class="lbl">Review codes</span><div class="chips">'
+  var h='<div class="tiles"><div><span class="lbl">Issued</span><div class="big">'+issued+' / '+ds.length+'</div></div><div><span class="lbl">Issued on time</span><div class="big">'+ds.filter(function(d){return d.status==="Issued"&&(!d.due||!d.issued||d.issued<=d.due)}).length+' / '+issued+'</div></div><div><span class="lbl">Overdue or issued late</span><div class="big" style="color:var(--'+(late?"bad":"ink")+')">'+(late+ds.filter(function(d){return d.status==="Issued"&&d.due&&d.issued&&d.issued>d.due}).length)+'</div></div><div><span class="lbl">Review codes</span><div class="chips">'
     +CODES.map(function(x){var n=ds.filter(function(d){return d.code===x}).length;return '<span class="chip '+(n&&(isBad(x)||x==="D"||x==="Rejected")?"bad":"")+'">'+x+' · '+n+'</span>'}).join("")+'<span class="chip">None · '+ds.filter(function(d){return !d.code}).length+'</span></div></div></div>';
   function sel(v,opts){return opts.map(function(o){return '<option'+(o===(v||"")?" selected":"")+'>'+esc(o)+'</option>'}).join("")}
   h+='<div class="scroll"><table><thead><tr><th>Deliverable / drawing</th><th>Department</th><th>Due</th><th>Issued</th><th>Status</th><th>Code</th><th>KPI effect</th><th></th></tr></thead><tbody>';
@@ -651,7 +750,8 @@ document.addEventListener("input",function(ev){var t=ev.target;
   if(t.dataset.f==="a")d.a=t.value===""||isNaN(+t.value)?null:+t.value;else d.n=t.value;S.dirty=true});
 document.addEventListener("change",function(ev){var t=ev.target;
   if(t.id==="viewas"){S.viewAs=t.value||null;S.sel=null;S.dirty=false;S.assign=null;render();return}
-  if(t.dataset&&(t.dataset.k||t.dataset.tp)){S.pending=true}});
+  if(t.dataset&&(t.dataset.k||t.dataset.tp)){S.pending=true}
+  if(t.closest&&t.closest("#pform")&&(t.dataset.pd||t.dataset.ph!=null||/^pf-(start|days|hours)$/.test(t.id))){collectForm();render()}});
 document.addEventListener("focusout",function(ev){if(ev.target&&ev.target.id==="asg-q")return;setTimeout(function(){if(S.pending)render()},0)});
 function route(){var h=location.hash.replace("#","");if(/^[a-z0-9]{2,20}$/.test(h)&&h!==S.tab){S.want=h;S.tab=h;S.sel=null;S.assign=null;S.pedit=null;S.oedit=null}render()}
 window.addEventListener("hashchange",route);
@@ -675,6 +775,6 @@ function boot(){
   }).catch(function(){S.ready=true;render()});
 }
 window.TRrender=render;window.TRstate=S;
-window.TRapp={esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,statusOf:statusOf,isBad:isBad,MON:MON};
+window.TRapp={projAlerts:projAlerts,alertText:alertText,readAlerts:readAlerts,markAlerts:markAlerts,needsJust:needsJust,esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,statusOf:statusOf,isBad:isBad,MON:MON};
 boot();
 })();

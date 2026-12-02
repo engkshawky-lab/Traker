@@ -5,7 +5,7 @@
   "use strict";
   var $ = function (s) { return document.querySelector(s); };
   function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
-  var COLS = ["roster", "cards", "links", "claims", "entries", "staged", "projects", "config", "time", "approvals", "objectives", "okpis", "employees", "pay", "attendance", "leave", "leaveapp", "tasks", "finance", "tickets", "appraisals", "delegations"];
+  var COLS = ["roster", "cards", "links", "claims", "entries", "staged", "projects", "config", "time", "approvals", "objectives", "okpis", "employees", "pay", "attendance", "leave", "leaveapp", "tasks", "finance", "tickets", "appraisals", "delegations", "projlog"];
   var me = null, subs = {}, last = {}, ready, readyP = new Promise(function (r) { ready = r; });
   var U = { list: null, roles: {}, note: "", err: "" };
 

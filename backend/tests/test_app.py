@@ -204,3 +204,26 @@ def test_seed_upload_is_admin_only():
     assert admin.post("/api/seed", json={"roster": {"bad id!": {}}}, headers=H).status_code == 400
     assert admin.post("/api/seed", json=seed, headers=H).json()["roster"] == 1
     assert "x-1" in hr.get("/api/state").json()["data"]["roster"]
+
+
+def test_variation_orders_and_justifications():
+    from types import SimpleNamespace
+    from app.perms import can_write
+    gm, leader, eng = client("gm@demo.example"), client("leader@demo.example"), client("engineer1@demo.example")
+    pm = SimpleNamespace(role="pm", seat="pm-01", id=99)
+    base = {"id": "p2", "name": "VO project", "hours": 100, "deptHours": {"Architecture": 100}, "vos": []}
+    pending = dict(base, vos=[{"id": "v1", "hours": 20, "status": "Pending"}])
+    approved = dict(base, vos=[{"id": "v1", "hours": 20, "status": "Approved"}])
+    # a project manager may submit a VO but not approve it; an executive may
+    assert can_write(pm, "projects", "p2", pending, base, {"roster": {}})
+    assert not can_write(pm, "projects", "p2", approved, pending, {"roster": {}})
+    assert not can_write(pm, "projects", "p2", dict(approved, vos=[{"id": "v1", "hours": 90, "status": "Approved"}]), approved, {"roster": {}})
+    assert can_write(pm, "projects", "p2", dict(approved, name="Renamed"), approved, {"roster": {}})
+    assert put(gm, "projects", "p2", approved).status_code == 200
+    # justifications: team leaders send their own, append only; engineers cannot
+    j1 = {"dept": "Architecture", "role": "leader", "seat": "arc-lead", "text": "Client added two floors", "used": 120, "budget": 100}
+    assert put(eng, "projlog", "p2", {"justifications": [dict(j1, seat="arc-01")]}).status_code == 403
+    assert put(leader, "projlog", "p2", {"justifications": [dict(j1, seat="str-lead")]}).status_code == 403
+    assert put(leader, "projlog", "p2", {"justifications": [j1]}).status_code == 200
+    assert put(leader, "projlog", "p2", {"justifications": []}).status_code == 403
+    assert "p2" in eng.get("/api/state").json()["data"]["projlog"]
