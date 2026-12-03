@@ -36,10 +36,16 @@
   var RENAME = { my: "My KPIs", hours: "My timesheet", team: "My team", requests: "Leave", company: "Company KPIs", exec: "Dashboard", access: "Users", teamreq: "Leave approvals" };
   var baseNav = window.MOD.nav, baseView = window.MOD.view, baseHas = window.MOD.has;
   function moreOpen() { try { return localStorage.getItem("tr-more") === "1"; } catch (e) { return false; } }
+  window.HOMEX = { EVERYDAY: EVERYDAY, RENAME: RENAME };
   window.MOD.nav = function (tabs, c) {
-    var list = baseNav(tabs, c).map(function (t) { return [t[0], RENAME[t[0]] || t[1], t[2], t[3]]; });
-    return [["home", "Home", "Main"]].concat(list.map(function (t) { return [t[0], t[1], EVERYDAY[t[0]] ? "Main" : t[2], t[3]]; }))
-      .sort(function (a, b) { return (a[2] === "Main" ? 0 : 1) - (b[2] === "Main" ? 0 : 1); });
+    /* the layout an admin set for this role under Admin → Side menu by role, if any */
+    var lay = (((S.config.roles || {}).menus) || {})[S.me.role] || {}, order = lay.order || [], place = lay.place || {}, labels = lay.labels || {};
+    var list = baseNav(tabs, c).map(function (t) { return [t[0], labels[t[0]] || RENAME[t[0]] || t[1], t[2], t[3]]; });
+    function main(id) { return place[id] ? place[id] === "main" : !!EVERYDAY[id]; }
+    function pos(id) { var i = order.indexOf(id); return i < 0 ? 999 : i; }
+    var all = [["home", labels.home || "Home", "Main"]].concat(list), idx = {}; all.forEach(function (t, i) { idx[t[0]] = i; });
+    return all.map(function (t) { return [t[0], t[1], t[0] === "home" || main(t[0]) ? "Main" : t[2], t[3]]; })
+      .sort(function (a, b) { var ma = a[2] === "Main" ? 0 : 1, mb = b[2] === "Main" ? 0 : 1; if (ma !== mb) return ma - mb; if (order.length) return pos(a[0]) - pos(b[0]) || idx[a[0]] - idx[b[0]]; return idx[a[0]] - idx[b[0]]; });
   };
   window.MOD.navHtml = function (tabs, cur) {
     var main = tabs.filter(function (t) { return t[2] === "Main"; }), rest = tabs.filter(function (t) { return t[2] !== "Main"; });

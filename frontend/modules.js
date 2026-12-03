@@ -95,7 +95,7 @@
     ["org", "Setup and organisation", "Admin", function () { return is("admin", "hr"); }],
     ["templates", "Task templates", "Admin", function () { return is("admin", "executive", "pm"); }],
     ["apptpl", "Appraisal template", "Admin", function () { return is("admin", "executive", "hr"); }],
-    ["roleperm", "Role permissions", "Admin", function () { return is("admin"); }],
+    ["roleperm", "Side menu by role", "Admin", function () { return is("admin"); }],
     ["logins", "Sign-in activity", "Admin", function () { return is("admin"); }]
   ];
   function nav(tabs, c) {
@@ -255,12 +255,46 @@
     }).then(function (n) { UI.seed = "Loaded " + n.roster + " seats, " + n.cards + " KPI cards, " + n.objectives + " objectives and " + n.okpis + " objective KPIs. Reload the page to see them everywhere."; return S.db.doc("config/org").set(S.config.org || {}).catch(function () { }); }).catch(function (e) { UI.seedBad = true; UI.seed = "The file could not be loaded: " + (e.message || "your role may not allow it"); }).then(function () { window.TRrender(); });
   };
   actions["org-save"] = function () { put("config/org", { companies: lines($("#og-co").value), departments: lines($("#og-dep").value), positions: lines($("#og-pos").value), leaveDays: Math.max(0, +$("#og-leave").value || 0), workStart: $("#og-start").value || "09:00" }, "Saved."); };
+  /* ---------- side menu by role: placement (main menu, under More, hidden), order and labels ---------- */
+  var RP_ROLES = ["admin", "executive", "pm", "team_leader", "doc_control", "hr", "accountant", "engineer"],
+    RP_LABELS = { admin: "Admin", executive: "Executive", pm: "Project Manager", team_leader: "Team Leader", doc_control: "Document Control", hr: "HR", accountant: "Accountant", engineer: "Engineer" };
+  function rpItems() { return [["home", "Home", "Main"]].concat(NAV); }
+  function rpDefaults() { var H = window.HOMEX || { EVERYDAY: {}, RENAME: {} }; return { EVERYDAY: H.EVERYDAY, RENAME: H.RENAME }; }
+  /* the saved layout for a role, or the default one */
+  function rpLoad(role) {
+    var cfgR = S.config.roles || {}, m = (cfgR.menus || {})[role] || {}, hid = (cfgR.hidden || {})[role] || [], D = rpDefaults(), items = rpItems(), ids = items.map(function (n) { return n[0]; });
+    var order = (m.order || []).filter(function (id) { return ids.indexOf(id) >= 0; }); ids.forEach(function (id) { if (order.indexOf(id) < 0) order.push(id); });
+    var place = {}; items.forEach(function (n) { var id = n[0]; place[id] = hid.indexOf(id) >= 0 && id !== "home" ? "hidden" : m.place && m.place[id] ? m.place[id] : (D.EVERYDAY[id] ? "main" : "more"); });
+    return { role: role, order: order, place: place, labels: clone(m.labels || {}) };
+  }
+  function rpCollect() { var r = UI.rm; if (!r) return; document.querySelectorAll("[data-rpl]").forEach(function (x) { var v = x.value.trim(); if (v) r.labels[x.dataset.rpl] = v.slice(0, 40); else delete r.labels[x.dataset.rpl]; }); document.querySelectorAll("[data-rpp]").forEach(function (x) { r.place[x.dataset.rpp] = x.value; }); }
   views.roleperm = function () {
-    var roles = ["executive", "pm", "team_leader", "doc_control", "hr", "accountant", "engineer"], labels = { executive: "Executive", pm: "Project Mgr", team_leader: "Team Leader", doc_control: "Doc Control", hr: "HR", accountant: "Accountant", engineer: "Engineer" }, hidden = (S.config.roles || {}).hidden || {};
-    var rows = NAV.map(function (n) { return ['<b>' + esc(n[1]) + '</b><span class="t2">' + esc(n[2]) + '</span>'].concat(roles.map(function (r) { return '<input type="checkbox" data-rp="' + r + '" data-nav="' + n[0] + '"' + ((hidden[r] || []).indexOf(n[0]) >= 0 ? "" : " checked") + ' aria-label="' + esc(n[1] + " for " + labels[r]) + '">'; })); });
-    return sheet("Role permissions · menu items", '<div class="pad" style="padding-bottom:0">Untick a box to hide a menu item from a role. A role only ever sees items its access level allows, so ticking a box cannot grant access: what each role can read and change is fixed on the server. Admin always sees everything.</div>' + tbl(["Menu item"].concat(roles.map(function (r) { return labels[r]; })), rows) + '<div class="actions">' + btn("Save changes", "rp-save", {}, "pri") + '</div>');
+    if (!UI.rm) UI.rm = rpLoad("engineer");
+    var r = UI.rm, D = rpDefaults(), byId = {}; rpItems().forEach(function (n) { byId[n[0]] = n; });
+    var counts = { main: 0, more: 0, hidden: 0 }; r.order.forEach(function (id) { counts[r.place[id]]++; });
+    var head = '<div class="pad rp-head"><label class="f"><span class="lbl">Role</span><select id="rp-role" data-rprole="1">' + RP_ROLES.map(function (x) { return '<option value="' + x + '"' + (x === r.role ? " selected" : "") + '>' + RP_LABELS[x] + '</option>'; }).join("") + '</select></label>'
+      + '<p class="hint0">Choose what people with this role see in the side menu: in the main menu, under “More”, or hidden. Use the arrows to change the order and type a new name to rename an item. A role only ever sees the items its access level allows, so showing an item cannot grant access. ' + (r.role === "admin" ? "Admin items cannot be hidden." : "") + '</p>'
+      + '<div class="chips"><span class="chip good">Main menu · ' + counts.main + '</span><span class="chip">Under More · ' + counts.more + '</span><span class="chip bad">Hidden · ' + counts.hidden + '</span></div></div>';
+    var rows = r.order.map(function (id, i) {
+      var n = byId[id], def = D.RENAME[id] || n[1], pl = r.place[id];
+      return '<tr class="' + (pl === "hidden" ? "vac" : "") + '"><td class="rp-move"><button class="btn sm" data-m="rp-move" data-id="' + id + '" data-dir="-1"' + (i ? "" : " disabled") + ' aria-label="Move ' + esc(def) + ' up">↑</button><button class="btn sm" data-m="rp-move" data-id="' + id + '" data-dir="1"' + (i < r.order.length - 1 ? "" : " disabled") + ' aria-label="Move ' + esc(def) + ' down">↓</button></td>'
+        + '<td><b>' + esc(def) + '</b><span class="t2">' + esc(n[2] === "Main" ? "Main" : n[2]) + '</span></td>'
+        + '<td><input type="text" maxlength="40" data-rpl="' + id + '" placeholder="' + esc(def) + '" value="' + esc(r.labels[id] || "") + '" aria-label="New name for ' + esc(def) + '"></td>'
+        + '<td><select data-rpp="' + id + '" aria-label="Where ' + esc(def) + ' appears"><option value="main"' + (pl === "main" ? " selected" : "") + '>Main menu</option>' + (id === "home" ? "" : '<option value="more"' + (pl === "more" ? " selected" : "") + '>Under “More”</option>') + (id === "home" || r.role === "admin" ? "" : '<option value="hidden"' + (pl === "hidden" ? " selected" : "") + '>Hidden</option>') + '</select></td></tr>';
+    });
+    return sheet("Side menu by role", head + '<div class="scroll"><table class="rp"><thead><tr><th>Order</th><th>Menu item</th><th>Show as</th><th>Where</th></tr></thead><tbody>' + rows.join("") + '</tbody></table></div>'
+      + '<div class="actions">' + btn("Save menu for " + RP_LABELS[r.role], "rp-save", {}, "pri") + ' ' + btn("Reset to default", "rp-reset", {}, "") + ' ' + btn("Copy this layout to every role", "rp-copyall", { confirm: "Confirm: overwrite all roles" }, "") + '</div>');
   };
-  actions["rp-save"] = function () { var hidden = {}; document.querySelectorAll("[data-rp]").forEach(function (x) { if (!x.checked) (hidden[x.dataset.rp] = hidden[x.dataset.rp] || []).push(x.dataset.nav); }); put("config/roles", { hidden: hidden }, "Menu permissions saved."); };
+  actions["rp-move"] = function (d) { rpCollect(); var o = UI.rm.order, i = o.indexOf(d.id), j = i + (+d.dir); if (i < 0 || j < 0 || j >= o.length) return; o.splice(i, 1); o.splice(j, 0, d.id); };
+  actions["rp-reset"] = function () { var role = UI.rm.role, D = rpDefaults(), place = {}; rpItems().forEach(function (n) { place[n[0]] = D.EVERYDAY[n[0]] ? "main" : "more"; }); UI.rm = { role: role, order: rpItems().map(function (n) { return n[0]; }), place: place, labels: {} }; A.toast("Default layout restored. Save to keep it."); };
+  function rpDoc(list) {
+    var cur = clone(S.config.roles || {}); cur.hidden = cur.hidden || {}; cur.menus = cur.menus || {};
+    list.forEach(function (r) { cur.hidden[r.role] = r.role === "admin" ? [] : r.order.filter(function (id) { return r.place[id] === "hidden"; }); var p = {}; r.order.forEach(function (id) { if (r.place[id] !== "hidden") p[id] = r.place[id]; }); cur.menus[r.role] = { order: r.order.slice(), place: p, labels: clone(r.labels) }; });
+    return cur;
+  }
+  actions["rp-save"] = function () { rpCollect(); put("config/roles", rpDoc([UI.rm]), "Side menu saved for " + RP_LABELS[UI.rm.role] + "."); };
+  actions["rp-copyall"] = function () { rpCollect(); var src = UI.rm; put("config/roles", rpDoc(RP_ROLES.map(function (role) { var c2 = clone(src); c2.role = role; if (role === "admin") Object.keys(c2.place).forEach(function (k) { if (c2.place[k] === "hidden") c2.place[k] = "more"; }); return c2; })), "This layout is now used by every role."); };
+  document.addEventListener("change", function (ev) { var t = ev.target; if (t.dataset && t.dataset.rprole) { UI.rm = rpLoad(t.value); window.TRrender(); } else if (t.dataset && t.dataset.rpp) { rpCollect(); window.TRrender(); } });
   views.logins = function () {
     if (!UI.logins) { fetch("/api/logins", { credentials: "same-origin" }).then(function (r) { return r.json(); }).then(function (j) { UI.logins = j.logins || []; window.TRrender(); }); return sheet("Sign-in activity", '<div class="empty">Loading…</div>'); }
     return sheet("Sign-in activity · last 200", tbl(["When", "Email", "Result", "Address"], UI.logins.map(function (l) { return ['<span class="mono">' + esc(l.at.replace("T", " ").slice(0, 16)) + '</span>', esc(l.email), l.ok ? chip("Signed in", "good") : chip("Failed", "bad"), '<span class="mono">' + esc(l.ip) + '</span>']; })), btn("Refresh", "logins-refresh"));

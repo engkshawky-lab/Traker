@@ -264,3 +264,7 @@ section>.filters{padding:10px 16px;border-bottom:1px solid var(--line)}
 section>.filters select,section>.filters input{flex:1 1 180px;min-width:0}
 table.gd td.cmt{max-width:280px;white-space:pre-wrap;font-size:13px}
 table.gd td.mono,table.gd .t2.mono{white-space:nowrap}
+/* side menu by role */
+.rp-head{display:grid;gap:8px}.rp-head .f{max-width:320px}
+table.rp td.rp-move{white-space:nowrap}table.rp td.rp-move .btn{padding:2px 8px;margin-right:4px}
+table.rp input,table.rp select{width:100%;min-width:120px;box-sizing:border-box}
