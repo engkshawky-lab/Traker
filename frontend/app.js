@@ -442,7 +442,8 @@ function projDetail(c,pr,wide){
     h+='<div class="full"><span class="lbl">'+ct+'</span><div class="chips">'+m.map(function(s){return '<span class="chip">'+esc(s.name)+'</span>'}).join("")+'</div></div>'});
   h+='</div><div class="scroll"><table><thead><tr><th>Deliverable</th><th>Department</th><th>Due</th><th>Status</th><th>Review code</th></tr></thead><tbody>'+((pr.deliverables||[]).length?(pr.deliverables||[]).map(function(d){var late=d.status!=="Issued"&&d.due&&d.due<iso(new Date());
     return '<tr><td>'+esc(d.name)+'</td><td>'+esc(d.dept||"")+'</td><td class="mono"'+(late?' style="color:var(--bad)"':"")+'>'+esc(d.due||"—")+(late?" · late":"")+'</td><td>'+esc(d.status||"Planned")+'</td><td>'+(d.code?'<span class="chip '+(d.code==="C"?"bad":d.code==="A"?"good":"")+'">'+esc(d.code)+'</span> <span class="t2 mono" style="display:inline">'+esc(d.codeDate||"")+'</span>':"—")+'</td></tr>'}).join(""):'<tr><td colspan="5" style="color:var(--muted)">No deliverables listed yet.</td></tr>')+'</tbody></table></div>';
-  if((pr.issues||[]).length)h+='<div class="scroll" style="border-top:1px solid var(--line)"><table><thead><tr><th>BIM issue</th><th>Date</th></tr></thead><tbody>'+pr.issues.map(function(i){return '<tr><td><span class="chip bad">BIM</span> '+esc(i.note||"")+'</td><td class="mono">'+esc(i.date||"")+'</td></tr>'}).join("")+'</tbody></table></div>';
+  if((pr.issues||[]).length)h+='<div class="scroll" style="border-top:1px solid var(--line)"><table><thead><tr><th>BIM issue</th><th>Date</th><th></th></tr></thead><tbody>'+pr.issues.map(function(i,n){return '<tr><td><span class="chip bad">BIM</span> '+esc(i.note||"")+'</td><td class="mono">'+esc(i.date||"")+'</td><td>'+(canManage(c,pr)?'<button class="btn sm" data-bimrem="'+n+'">Remove</button>':"")+'</td></tr>'}).join("")+'</tbody></table></div>';
+  if(canManage(c,pr))h+='<div class="addrow pad"><input type="date" id="bim-date" value="'+iso(new Date())+'" aria-label="BIM issue date"><input type="text" id="bim-note" maxlength="240" placeholder="Record a BIM issue: what happened" style="flex:1 1 260px;min-width:0"><button class="btn sm" data-bimadd="1">Record BIM issue</button><span class="hint0">Takes points off everyone on the project, the project manager and the COO.</span></div>';
   return h+'</section>'}
 
 /* ----- project form, department hour budgets, alerts, justifications and variation orders ----- */
@@ -513,10 +514,7 @@ function projForm(c){
   }
   h+='</div>'+sec("4 · Deliverables")+'<div class="scroll"><table><thead><tr><th>Deliverable / drawing</th><th>Department</th><th>Due date</th><th></th></tr></thead><tbody>'
    +(p.deliverables||[]).map(function(d,i){return '<tr><td><input class="rowin" type="text" maxlength="140" data-di="'+i+'" data-df="name" value="'+esc(d.name||"")+'" aria-label="Deliverable name"></td><td><select data-di="'+i+'" data-df="dept" aria-label="Department">'+[""].concat(dep.length?dep:tn).map(function(o){return '<option'+(o===(d.dept||"")?" selected":"")+'>'+esc(o)+'</option>'}).join("")+'</select></td><td><input type="date" data-di="'+i+'" data-df="due" value="'+esc(d.due||"")+'" aria-label="Due date"></td><td><button class="btn sm" data-prem="deliverables" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
-   +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="deliverables">Add deliverable</button> <span class="hint0">Issue dates and review codes are recorded later in the project’s Deliverable tracker tab.</span></div>';
-  h+=sec("5 · BIM issues")+'<div class="scroll"><table><thead><tr><th>Date</th><th>What happened</th><th></th></tr></thead><tbody>'
-   +(p.issues||[]).map(function(x,i){return '<tr><td><input type="date" data-ii="'+i+'" data-if="date" value="'+esc(x.date||"")+'" aria-label="Issue date"></td><td><input class="rowin" type="text" maxlength="240" data-ii="'+i+'" data-if="note" value="'+esc(x.note||"")+'" aria-label="Issue description"></td><td><button class="btn sm" data-prem="issues" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
-   +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="issues">Add BIM issue</button> <span class="hint0">A BIM issue takes points off everyone on the project, the project manager and the COO.</span></div>';
+   +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="deliverables">Add deliverable</button> <span class="hint0">Issue dates and review codes are recorded later in the project’s Deliverable tracker tab.</span></div>'+importBox("pf");
   return h+'<div class="actions"><button class="btn pri" data-psave="1">Save project</button><button class="btn" data-pcancel="1">Cancel</button></div></section>'}
 
 function collectForm(){var p=S.pedit,f=$("#pform");if(!p||!f)return;
@@ -585,7 +583,48 @@ function formClick(t,d){
   if(d.jrrem){collectForm();S.pedit.members=S.pedit.members.filter(function(x){return x!==d.jrrem});render();return true}
   return false}
 
+
+/* ----- deliverables from an Excel (.xlsx) or CSV sheet ----- */
+function importBox(k){return '<div class="addrow pad imp"><span class="lbl" style="flex-basis:100%">Import deliverables from Excel</span><input type="file" id="dimp-'+k+'" accept=".xlsx,.csv" aria-label="Deliverables sheet"><button class="btn sm pri" data-dimp="'+k+'">Import sheet</button><button class="btn sm" data-dtpl="1">Download template</button><span class="hint0">Columns: Deliverable, Department, Due date'+(k==="tr"?" (optional: Status, Issued date, Revision, Review code, Code date)":"")+'. Rows are added to the list.</span></div>'}
+function xDate(v){v=String(v==null?"":v).trim();if(!v)return "";
+  if(/^\d+(\.\d+)?$/.test(v)){var n=+v;if(n>20000&&n<80000){var d=new Date(Date.UTC(1899,11,30)+Math.round(n)*864e5);return d.toISOString().slice(0,10)}return ""}
+  var m=v.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);if(m)return m[1]+"-"+("0"+m[2]).slice(-2)+"-"+("0"+m[3]).slice(-2);
+  m=v.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})$/);if(m){var y=m[3].length===2?"20"+m[3]:m[3];return y+"-"+("0"+m[2]).slice(-2)+"-"+("0"+m[1]).slice(-2)}
+  var t=new Date(v);return isNaN(t)?"":iso(t)}
+function xDept(v,list){v=String(v||"").trim().toLowerCase();if(!v)return "";var tn=teamNames();
+  var hit=tn.filter(function(t){return t.toLowerCase()===v})[0]||tn.filter(function(t){return t.toLowerCase().indexOf(v)===0||v.indexOf(t.toLowerCase())===0})[0]||tn.filter(function(t){return t.toLowerCase().slice(0,3)===v.slice(0,3)})[0];
+  return hit||""}
+function sheetDeliverables(rows){
+  var hi=-1,col={};
+  for(var i=0;i<Math.min(rows.length,15)&&hi<0;i++){var r=(rows[i]||[]).map(function(x){return String(x==null?"":x).trim().toLowerCase()});
+    r.forEach(function(x,j){if(col.name==null&&/deliverable|drawing|title|^name|document/.test(x))col.name=j;else if(col.dept==null&&/department|discipline|dept/.test(x))col.dept=j;
+      else if(col.codeDate==null&&/code date|review date/.test(x))col.codeDate=j;else if(col.due==null&&/due|planned|target/.test(x))col.due=j;else if(col.issued==null&&/issue/.test(x))col.issued=j;
+      else if(col.rev==null&&/^rev/.test(x))col.rev=j;else if(col.code==null&&/code|status code/.test(x))col.code=j;else if(col.status==null&&/status/.test(x))col.status=j});
+    if(col.name!=null&&(col.dept!=null||col.due!=null))hi=i;else col={}}
+  if(hi<0)return null;
+  var out=[];rows.slice(hi+1).forEach(function(r){r=r||[];var name=String(r[col.name]==null?"":r[col.name]).trim();if(!name)return;
+    var g=function(k){return col[k]==null?"":String(r[col[k]]==null?"":r[col[k]]).trim()};
+    var code=CODES.filter(function(c){return c.toLowerCase()===g("code").toLowerCase()})[0]||"",issued=xDate(g("issued")),st=["Planned","In progress","Issued"].filter(function(s){return s.toLowerCase()===g("status").toLowerCase()})[0]||(issued?"Issued":"Planned");
+    out.push({name:name.slice(0,140),dept:xDept(g("dept")),due:xDate(g("due")),status:st,issued:st==="Issued"?issued:"",rev:g("rev").slice(0,10),code:code,codeDate:code?(xDate(g("codeDate"))||iso(new Date())):""})});
+  return out}
+function importDeliverables(k){var inp=$("#dimp-"+k),f=inp&&inp.files&&inp.files[0];if(!f){toast("Choose the Excel or CSV file first.");return}
+  if(!window.PAYX||!window.PAYX.readSheet){toast("The sheet reader is not available.");return}
+  window.PAYX.readSheet(f).then(function(rows){var list=sheetDeliverables(rows);
+    if(!list){toast("No “Deliverable” column found in the first rows of the sheet.");return}
+    if(!list.length){toast("The sheet has no deliverable rows.");return}
+    if(list.length>500){toast("That sheet has "+list.length+" rows; import up to 500 at a time.");return}
+    var noDept=list.filter(function(d){return !d.dept}).length,msg=list.length+" deliverable"+(list.length>1?"s":"")+" imported"+(noDept?" ("+noDept+" without a recognised department)":"")+".";
+    if(k==="pf"){collectForm();S.pedit.deliverables=(S.pedit.deliverables||[]).filter(function(d){return String(d.name||"").trim()}).concat(list);render();toast(msg+" Save the project to keep them.");return}
+    var pr=S.psel&&S.projects[S.psel];if(!pr)return;saveDeliv(pr,function(a){list.forEach(function(d){a.push(d)})},msg)})
+  .catch(function(){toast("Could not read that file. Save it as .xlsx or .csv and try again.")})}
+function delivTemplate(){if(window.MODX&&window.MODX.csv)window.MODX.csv("deliverables-template.csv",["Deliverable","Department","Due date","Status","Issued date","Revision","Review code","Code date"],[["A-101 Ground floor plan","Architecture","2027-02-15","Planned","","","",""],["S-201 Slab reinforcement","Structural","2027-03-01","Planned","","","",""]])}
 function projClick(t,d){
+  if(d.dimp){importDeliverables(d.dimp);return true}
+  if(d.dtpl){delivTemplate();return true}
+  if(d.bimadd||d.bimrem!=null){var pr0=S.psel&&S.projects[S.psel];if(!pr0)return true;var doc0=clone(pr0);doc0.issues=doc0.issues||[];
+    if(d.bimadd){var nt=$("#bim-note").value.trim();if(!nt){toast("Describe the BIM issue first.");return true}doc0.issues.push({date:$("#bim-date").value||iso(new Date()),note:nt.slice(0,240)})}
+    else{if(!d.sure){d.sure="1";t.textContent="Confirm remove";return true}doc0.issues.splice(+d.bimrem,1)}
+    doc0.updatedBy=S.me.id;doc0.updatedAt=new Date().toISOString();write(function(){return S.db.doc("projects/"+doc0.id).set(doc0)},d.bimadd?"BIM issue recorded.":"BIM issue removed.");return true}
   if(formClick(t,d))return true;
   if(delivClick(t,d))return true;
   if(voClick(t,d))return true;
@@ -652,7 +691,7 @@ function delivTab(c,pr){
     h+='<tr><td><b>'+esc(d.name)+'</b>'+(d.rev?'<span class="t2 mono">'+esc(d.rev)+'</span>':"")+'</td><td>'+esc(d.dept||"—")+'</td><td class="mono"'+(lateRow?' style="color:var(--bad)"':"")+'>'+esc(d.due||"—")+(lateRow?" · late":"")+'</td><td class="mono"'+(missed?' style="color:var(--bad)"':"")+'>'+esc(d.issued||"—")+(missed?" · after due":"")+'</td><td>'+esc(d.status||"Planned")+'</td><td>'+codeChip(d)+(d.codeDate?'<span class="t2 mono">'+esc(d.codeDate)+'</span>':"")+'</td>'
       +'<td>'+(hit.length?'<span style="color:var(--bad)">−'+g.c+' pts each</span><span class="t2">'+esc(hit.map(function(s){return s.name}).join(", "))+' · '+esc(plabel(String(d.codeDate).slice(0,7)))+'</span>':isBad(d.code)?'<span class="t2">No one in '+esc(d.dept||"this department")+' is on the project</span>':"—")+'</td><td>'+(can?'<button class="btn sm" data-dedit="'+i+'">Update</button>':"")+'</td></tr>'});
   h+='</tbody></table></div>';
-  if(can&&S.dedit==null)h+='<div class="actions"><button class="btn pri" data-dadd="1">Add deliverable</button><span class="hint">Record each drawing’s due date, issue date and the reviewer’s code here.</span></div>';
+  if(can&&S.dedit==null)h+='<div class="actions"><button class="btn pri" data-dadd="1">Add deliverable</button><span class="hint">Record each drawing’s due date, issue date and the reviewer’s code here.</span></div>'+importBox("tr");
   var depts=[];ds.forEach(function(d){if(d.dept&&depts.indexOf(d.dept)<0)depts.push(d.dept)});
   if(depts.length)h+='<h2 style="font:600 13px var(--cond);letter-spacing:.08em;text-transform:uppercase;margin:0;padding:10px 16px;border-block:1px solid var(--line);color:var(--muted)">Link to KPIs · this project, all dates</h2><div class="scroll"><table><thead><tr><th>Department</th><th class="num">Reviewed</th><th>First-time-right (A or B)</th><th class="num">Issued</th><th>Issued on time</th><th class="num">C codes</th><th class="num">Points off per person</th></tr></thead><tbody>'+depts.map(function(t){var s=delivKpi(t,null,pr.id);
     return '<tr><td><b>'+esc(t)+'</b></td><td class="num">'+s.coded+'</td><td>'+meter(s.ftr)+'</td><td class="num">'+s.issued+'</td><td>'+meter(s.ot)+'</td><td class="num">'+s.c+'</td><td class="num">'+(s.c?"−"+hrs(s.c*g.c):"0")+'</td></tr>'}).join("")+'</tbody></table></div><div class="pad" style="color:var(--muted);font-size:13px">These figures also appear on the KPI cards: “First-time-right” and “on time” KPIs show the month’s result from all projects, and each C code is deducted from the monthly score automatically.</div>';

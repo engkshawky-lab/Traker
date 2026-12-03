@@ -160,5 +160,5 @@
     var read = /\.csv$/i.test(f.name) ? f.text().then(csvRows) : f.arrayBuffer().then(xlsxRows);
     read.then(importRows).then(function (rep) { P.report = rep; sig = ""; A.toast("Import finished."); window.TRrender(); }, function (e) { P.report = { error: "The sheet could not be imported: " + e.message }; window.TRrender(); });
   };
-  window.PAYX = { isOpen: isOpen, allowed: allowed, gate: gate, refresh: refresh, pay: function (id) { return PAY[id] || null; }, rates: function () { return RATES; }, savePay: savePay, saveRates: saveRates, importBox: importBox, lock: function (v) { return isOpen() ? v : '<span class="chip">Locked</span>'; } };
+  window.PAYX = { readSheet: function (f) { return /\.csv$/i.test(f.name) ? f.text().then(csvRows) : f.arrayBuffer().then(xlsxRows); }, isOpen: isOpen, allowed: allowed, gate: gate, refresh: refresh, pay: function (id) { return PAY[id] || null; }, rates: function () { return RATES; }, savePay: savePay, saveRates: saveRates, importBox: importBox, lock: function (v) { return isOpen() ? v : '<span class="chip">Locked</span>'; } };
 })();
