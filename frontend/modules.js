@@ -71,6 +71,7 @@
     ["tickets", "IT and R&D tickets", "Home", function () { return true; }],
     ["directory", "Employee directory", "Home", function () { return true; }],
     ["team", "My team", "Team"],
+    ["fill", "Fill KPIs", "Team"],
     ["teamreq", "Leave approvals", "Team", function (c) { return c.eff === "leader" || c.eff === "management" || is("hr"); }],
     ["appraise", "Manager appraisals", "Team", function (c) { return c.eff === "leader" || c.eff === "management"; }],
     ["deleg", "Approval delegation", "Team", function (c) { return !!c.mine && is("team_leader", "pm", "executive"); }],

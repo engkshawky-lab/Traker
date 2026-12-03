@@ -68,7 +68,7 @@ var chain=Promise.resolve();
 function write(fn,okMsg){chain=chain.then(fn).then(function(){if(okMsg)toast(okMsg)},function(e){
   toast(e&&e.code==="invalid_argument"?"Not saved: your access level does not allow this change.":e&&e.code==="quota_exceeded"?"Not saved: the tracker's storage is full.":"Not saved. Check your connection and try again.")});return chain}
 var toastT;function toast(m){var t=$("#toast");t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(function(){t.hidden=true},4200)}
-function saveEntry(seatId,status){var c=ctx();if(!canFill(c,seatId))return;
+function saveEntry(seatId,status,quiet){var c=ctx();if(!canFill(c,seatId))return;
   var seat=S.roster[seatId],uid=uidOfSeat(seatId),periods=clone((docOf(seatId)||{}).periods);
   var vals={};
   if(status==="final"){var miss=kpisOf(seat).filter(function(k){var v=S.draft[k.k];return isDue(k,S.period)&&!(v&&v.a!=null&&!isNaN(v.a))}).length;if(miss){toast("Fill the "+miss+" remaining KPI"+(miss>1?"s":"")+" due this month before finalising.");render();return}}
@@ -77,7 +77,7 @@ function saveEntry(seatId,status){var c=ctx();if(!canFill(c,seatId))return;
   periods[S.period]={vals:vals,status:status,by:S.me.id,at:new Date().toISOString()};
   S.dirty=false;
   var path=uid?"entries/"+uid:"staged/"+seatId;
-  write(function(){return S.db.doc(path).set({seat:seatId,periods:periods})},status==="final"?"Finalised. "+seat.name+" can now see the result.":"Draft saved.")}
+  return write(function(){return S.db.doc(path).set({seat:seatId,periods:periods})},quiet?"":status==="final"?"Finalised. "+seat.name+" can now see the result.":"Draft saved.")}
 /* Results filled before a person had an account are kept under the seat; move them once the account is linked. */
 function moveStaged(){if(!S.db||!S.me.canEdit)return;Object.keys(S.staged).forEach(function(id){var uid=uidOfSeat(id);if(!uid||S.moved[id])return;S.moved[id]=true;
   var periods=clone(S.staged[id].periods),mine=clone((S.entries[uid]||{}).periods);for(var p in mine)periods[p]=mine[p];
@@ -95,7 +95,7 @@ function render(){
   var tabs=[["my","My KPIs"]];
   if(c.seat)tabs.push(["hours","Timesheets"]);
   if(c.seat||c.eff==="management"){tabs.push(["projects","Projects"]);tabs.push(["deliverables","Deliverables tracker"]);tabs.push(["objectives","Objectives"])}
-  if(c.eff==="leader"||(c.eff==="management"&&c.seat&&descendants(c.seatId).length))tabs.push(["team","My team"]);
+  if(c.eff==="leader"||(c.eff==="management"&&c.seat&&descendants(c.seatId).length)){tabs.push(["team","My team"]);if(S.me.canEdit)tabs.push(["fill","Fill KPIs"])}
   if(c.eff==="management")tabs.push(["company","Company"]);
   if(S.me.canUsers)tabs.push(["access","Users"]);
   if(window.MOD)tabs=window.MOD.nav(tabs,c);
@@ -122,6 +122,7 @@ function render(){
   if(S.db&&!allLoaded()){v.innerHTML='<section class="sheet"><div class="empty">Loading job cards…</div></section>';return}
   if(S.tab==="my")v.innerHTML=viewMy(c);
   else if(S.tab==="team")v.innerHTML=viewTeam(c);
+  else if(S.tab==="fill")v.innerHTML=viewFill(c);
   else if(S.tab==="hours")v.innerHTML=viewHours(c);
   else if(S.tab==="projects")v.innerHTML=viewProjects(c);
   else if(S.tab==="deliverables")v.innerHTML=viewDeliverables(c);
@@ -730,6 +731,60 @@ function delivClick(t,d){
   return false}
 
 
+
+/* ---------- Fill KPIs: a guided, one-person-at-a-time way for managers to enter results ---------- */
+function fillQueue(c){var direct=c.scope.filter(function(s){return !s.vacant&&s.id!==c.mine&&s.manager===c.mine&&canFill(c,s.id)});
+  var list=direct.length?direct:c.scope.filter(function(s){return !s.vacant&&canFill(c,s.id)&&s.id!==c.mine});
+  if(c.mine&&canFill(c,c.mine)&&!S.roster[c.mine].manager)list=[S.roster[c.mine]].concat(list);
+  return list.filter(function(s){return kpisOf(s).some(function(k){return isDue(k,S.period)})})}
+function initials(n){return String(n||"").replace(/^(Eng\.|Dr\.|Arch\.)\s*/,"").split(/\s+/).slice(0,2).map(function(x){return x.charAt(0)}).join("").toUpperCase()}
+function suggest(seat,k){var out=[],prev=entryOf(seat.id,shift(S.period,-1)),pv=prev&&prev.vals&&prev.vals[k.k];
+  var n=String(k.name||"").toLowerCase(),s;
+  if(n.indexOf("first-time-right")>=0){s=delivKpi(seat.team,S.period);if(s.coded)out.push(["From projects",s.ftr])}
+  if(n.indexOf("on time")>=0){s=delivKpi(seat.team,S.period);if(s.issued)out.push(["From projects",s.ot])}
+  if(pv&&pv.a!=null&&k.op!=="yn")out.push(["Last month",pv.a]);
+  return out}
+function viewFill(c){
+  if(!S.fillInit){S.fillInit=true;if(new Date().getDate()<=10&&S.period===curPeriod()&&shift(S.period,-1)>=FIRST)S.period=shift(S.period,-1)}
+  var q=fillQueue(c);
+  if(!q.length)return '<section class="sheet"><h2>Fill KPIs · '+esc(plabel(S.period))+'</h2><div class="empty">Nobody has KPIs for you to fill in '+esc(plabel(S.period))+'. Use the arrows at the top to change the month.</div></section>';
+  if(!S.fq||!q.some(function(s){return s.id===S.fq})){var first=q.filter(function(s){return statusOf(s.id,S.period)!=="final"})[0]||q[0];S.fq=first.id}
+  var fin=q.filter(function(s){return statusOf(s.id,S.period)==="final"}).length,pct=Math.round(fin/q.length*100);
+  var h='<section class="sheet fillhead"><h2>Fill KPIs · '+esc(plabel(S.period))+'<span class="sp"></span><span class="hint0">'+fin+' of '+q.length+' people done</span></h2><div class="pad"><div class="gauge '+(pct>=100?"good":"acc")+'"><i style="width:'+pct+'%"></i></div>'
+    +'<div class="people">'+q.map(function(s){var st=statusOf(s.id,S.period);return '<button class="pp'+(s.id===S.fq?" on":"")+'" data-fq="'+esc(s.id)+'" title="'+esc(s.name+" — "+(STAT[st]||STAT.none)[0])+'"><span class="av '+(st==="final"?"good":st==="draft"?"warn":"")+'">'+(st==="final"?"✓":esc(initials(s.name)))+'</span><span class="pn">'+esc(s.name.replace(/^(Eng\.|Dr\.|Arch\.)\s*/,"").split(" ")[0])+'</span></button>'}).join("")+'</div>'
+    +'<p class="hint0">Results are for <b>'+esc(plabel(S.period))+'</b>; due by the 5th of the next month. Your typing is saved as a draft automatically; nobody sees the result until you press Finalise.</p></div></section>';
+  var s=S.roster[S.fq],st=statusOf(s.id,S.period),e=entryOf(s.id,S.period),editable=st!=="final",key=s.id+"|"+S.period;
+  if(S.draftKey!==key||!S.dirty){S.draft=clone(e&&e.vals);S.draftKey=key;S.dirty=false}
+  var vals=editable?S.draft:((e&&e.vals)||{}),sc=score(s,vals,S.period),due=kpisOf(s).filter(function(k){return isDue(k,S.period)}),
+    done=due.filter(function(k){var v=vals[k.k];return v&&v.a!=null&&!isNaN(v.a)}).length,idx=q.indexOf(s);
+  h+='<section class="sheet fillcard"><div class="fc-top"><span class="av big">'+esc(initials(s.name))+'</span><div class="fc-who"><b>'+esc(s.name)+'</b><span class="t2">'+esc(s.title)+' · '+esc(s.team)+'</span><span class="t2">'+statChip(st)+' '+done+' of '+due.length+' KPIs filled</span></div>'
+    +'<div class="fc-score"><span class="lbl">Score so far</span><b class="'+(sc==null?"":sc>=90?"good":sc>=70?"warn":"bad")+'">'+(sc==null?"—":Math.round(sc)+"%")+'</b></div></div>';
+  h+=due.map(function(k,i){var v=vals[k.k]||{},a=v.a==null?null:+v.a,stt=kstat(k,a),sg=editable?suggest(s,k):[],w=wOf(k,S.period);
+    var inp;
+    if(!editable)inp='<b class="fk-val">'+(a==null?"—":k.op==="yn"?(a?"Yes":"No"):esc(a)+" "+esc(k.unit||""))+'</b>';
+    else if(k.op==="yn")inp='<div class="seg" role="group" aria-label="'+esc(k.name)+'"><button class="'+(a===1?"on good":"")+'" data-yn="'+esc(k.k)+'" data-v="1" aria-pressed="'+(a===1)+'">Yes</button><button class="'+(a===0?"on bad":"")+'" data-yn="'+esc(k.k)+'" data-v="0" aria-pressed="'+(a===0)+'">No</button></div>';
+    else inp='<div class="fk-in"><input type="number" step="any" inputmode="decimal" data-k="'+esc(k.k)+'" data-f="a" value="'+(a==null?"":esc(a))+'" placeholder="Result" aria-label="Result for '+esc(k.name)+'"><span class="mono">'+esc(k.unit||"")+'</span></div>';
+    return '<div class="fk'+(a!=null?" filled":"")+'"><div class="fk-n"><span class="fk-i">'+(i+1)+'</span><div><b>'+esc(k.name)+'</b><span class="t2">Target '+tgt(k)+(w&&(k.w!=null||k.w0!=null)?' · weight '+w+'%':"")+(k.freq&&!/month/i.test(k.freq)?' · '+esc(k.freq):"")+'</span></div></div>'
+      +'<div class="fk-a">'+inp+(a!=null&&stt[0]!=="—"?'<span class="chip '+stt[1]+'">'+stt[0]+'</span>':"")+'</div>'
+      +(sg.length?'<div class="fk-s">'+sg.map(function(x){return '<button class="btn sm" data-sug="'+esc(k.k)+'" data-v="'+esc(x[1])+'">'+esc(x[0])+': '+esc(x[1])+' '+esc(k.unit||"")+'</button>'}).join("")+'</div>':"")
+      +'<details class="fk-d"'+(v.n?" open":"")+'><summary>'+(v.n?"Note":"Add a note")+(k.meaning||k.measure?" · what this means":"")+'</summary>'+(k.meaning?'<p>'+esc(k.meaning)+'</p>':"")+(k.measure?'<p><b>Measured:</b> '+esc(k.measure)+'</p>':"")
+      +(editable?'<input type="text" maxlength="400" data-k="'+esc(k.k)+'" data-f="n" value="'+esc(v.n||"")+'" placeholder="Evidence or note (optional)" aria-label="Note for '+esc(k.name)+'">':(v.n?'<p>'+esc(v.n)+'</p>':""))+'</details></div>'}).join("");
+  var pen=penalties(s,S.period);if(pen.length)h+='<div class="pad hint0">Quality deductions this month: '+pen.map(function(x){return '−'+x.pts+' pts · '+esc(x.t)+' · '+esc(x.what||"")}).join("; ")+'.</div>';
+  h+='<div class="actions fill-act">'+(idx>0?'<button class="btn" data-fq="'+esc(q[idx-1].id)+'">← Previous</button>':"")
+    +(editable?'<button class="btn pri" data-ffin="1"'+(done<due.length?' title="Fill every KPI first"':"")+'>Finalise'+(idx<q.length-1?" & next person →":"")+'</button>':'<button class="btn" data-freopen="1">Reopen to correct</button>')
+    +(idx<q.length-1?'<button class="btn" data-fq="'+esc(q[idx+1].id)+'">Skip →</button>':"")
+    +'<span class="hint">'+(editable?(done<due.length?(due.length-done)+" left to fill":"All filled — ready to finalise")+(S.dirty?" · saving…":" · draft saved"):"Final · "+esc(s.name)+" can see this")+'</span></div></section>';
+  return h}
+var fillT;
+function fillAutosave(){clearTimeout(fillT);fillT=setTimeout(function(){if(S.tab==="fill"&&S.fq&&S.dirty){saveEntry(S.fq,"draft",true);render()}},1200)}
+function fillClick(t,d){if(S.tab!=="fill")return false;
+  if(d.fq){if(S.dirty)saveEntry(S.fq,"draft",true);S.fq=d.fq;S.dirty=false;render();window.scrollTo(0,0);return true}
+  if(d.yn||d.sug){var k=d.yn||d.sug,x=S.draft[k]||(S.draft[k]={a:null,n:""});x.a=+d.v;S.dirty=true;saveEntry(S.fq,"draft",true);render();return true}
+  if(d.ffin){var id=S.fq,q=fillQueue(ctx()),i=q.map(function(s){return s.id}).indexOf(id);
+    var p=saveEntry(id,"final");if(!p)return true;
+    p.then(function(){if(statusOf(id,S.period)==="final"){var nx=q.slice(i+1).concat(q.slice(0,i)).filter(function(s){return statusOf(s.id,S.period)!=="final"})[0];if(nx){S.fq=nx.id;window.scrollTo(0,0)}else toast("Everyone is done for "+plabel(S.period)+". Thank you!")}render()});return true}
+  if(d.freopen){saveEntry(S.fq,"reopen");return true}
+  return false}
 /* ---------- deliverables tracker: every project's deliverables in one place ---------- */
 var ACTIONS=["Proceed","Proceed with comments","Revise and resubmit","Resubmit for record","Rejected — redo","Awaiting review","Closed"];
 var ACTION_OF={A:"Proceed",B:"Proceed with comments",C:"Revise and resubmit",D:"Rejected — redo",Rejected:"Rejected — redo"};
@@ -819,7 +874,7 @@ function objClick(t,d){
 document.addEventListener("click",function(ev){
   var t=ev.target.closest("button,a");if(!t)return;var d=t.dataset;
   if(t.tagName==="A"&&t.parentNode&&t.parentNode.id==="tabs"){var hh=t.getAttribute("href").slice(1);S.want=hh;if(S.tab!==hh){S.tab=hh;S.sel=null;S.assign=null;S.pedit=null;S.oedit=null;render()}return}
-  if(gdClick(t,d)||projClick(t,d)||objClick(t,d))return;
+  if(fillClick(t,d)||gdClick(t,d)||projClick(t,d)||objClick(t,d))return;
   if(t.id==="p-prev"&&S.period>FIRST){S.period=shift(S.period,-1);S.dirty=false;render()}
   else if(t.id==="p-next"&&S.period<curPeriod()){S.period=shift(S.period,1);S.dirty=false;render()}
   else if(d.save){saveEntry(S.sel,d.save)}
@@ -844,7 +899,7 @@ document.addEventListener("input",function(ev){var t=ev.target;
       hits.forEach(function(h){var b=document.createElement("button");b.className="btn sm";b.dataset.pick=h.id;b.dataset.seat=seat;b.textContent=h.name||"Unnamed account";box.appendChild(b)})});return}
   if(!t.dataset||!t.dataset.k)return;
   var k=t.dataset.k,d=S.draft[k]||(S.draft[k]={a:null,n:""});
-  if(t.dataset.f==="a")d.a=t.value===""||isNaN(+t.value)?null:+t.value;else d.n=t.value;S.dirty=true});
+  if(t.dataset.f==="a")d.a=t.value===""||isNaN(+t.value)?null:+t.value;else d.n=t.value;S.dirty=true;if(S.tab==="fill")fillAutosave()});
 document.addEventListener("change",function(ev){var t=ev.target;
   if(t.id==="viewas"){S.viewAs=t.value||null;S.sel=null;S.dirty=false;S.assign=null;render();return}
   if(t.dataset&&(t.dataset.k||t.dataset.tp)){S.pending=true}
