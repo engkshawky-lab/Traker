@@ -31,7 +31,7 @@ function nextDue(k,p){var q=p;for(var i=0;i<12;i++){if(isDue(k,q))return q;q=shi
 /* Job cards carry starter weights for Jan–Mar 2027 and full weights from April. */
 function wOf(k,p){var w=p<"2027-04"?k.w0:k.w;return w==null?1:+w}
 /* Scoring rule printed on the job cards: result ÷ target, capped at 120%; lower-is-better is target ÷ result. */
-function attain(k,a){if(a==null||isNaN(a)||!k.op||k.op==="base")return null;if(k.op==="yn")return a?100:0;var t=+k.tv;
+function attain(k,a){if(a==null||isNaN(a)||!k.op||k.op==="base")return null;if(k.op==="yn")return Math.max(0,Math.min(10,a))*10;var t=+k.tv;
   if(k.op==="<="&&t===0)return a===0?100:0; /* zero target: only zero scores */
   if(k.op===">=")return t<=0?100:Math.max(0,Math.min(120,a/t*100));
   if(k.op==="<=")return a<=0?120:Math.max(0,Math.min(120,t/a*100));
@@ -41,7 +41,10 @@ function kstat(k,a){if(a==null||isNaN(a))return ["—",""];if(!k.op||k.op==="bas
 function rawScore(seat,vals,p){var sw=0,sx=0;kpisOf(seat).forEach(function(k){if(!isDue(k,p))return;var v=vals&&vals[k.k],x=v?attain(k,v.a):null;if(x==null)return;var w=wOf(k,p);if(!w)return;sw+=w;sx+=w*x});return sw?sx/sw:null}
 function band(x){return x==null?"":x>=90?"good":x>=70?"warn":"bad"}
 function meter(x){return x==null?'<span class="mono" style="color:var(--muted)">—</span>':'<div class="meter"><i><b class="'+band(x)+'" style="width:'+Math.min(100,Math.round(x))+'%"></b></i><span>'+Math.round(x)+'%</span></div>'}
-function tgt(k){return esc(k.target||"No fixed target")}
+function tgt(k){return k.op==="yn"?"10 / 10":esc(k.target||"No fixed target")}
+/* a 0-10 grade slider, used where a KPI used to be answered Yes or No */
+function gradeInput(k,a){var set=a!=null&&!isNaN(a);return '<div class="grade'+(set?"":" unset")+'"><input type="range" min="0" max="10" step="1" data-k="'+esc(k.k)+'" data-f="a" value="'+(set?a:0)+'" aria-label="Grade out of 10 for '+esc(k.name)+'"><output>'+(set?a+" / 10":"Drag to grade")+'</output></div><div class="ticks" aria-hidden="true">'+[0,1,2,3,4,5,6,7,8,9,10].map(function(i){return "<span>"+i+"</span>"}).join("")+'</div>'}
+function gradeText(a){return a==null?"—":esc(a)+" / 10"}
 function roleName(r){return r==="management"?"Management":r==="leader"?"Team leader":"Engineer"}
 
 function ctx(){
@@ -87,7 +90,7 @@ function moveStaged(){if(!S.db||!S.me.canEdit)return;Object.keys(S.staged).forEa
 function allLoaded(){return COLS.every(function(k){return S.loaded[k]})}
 function render(){
   var ae=document.activeElement;
-  if(ae&&$("#view").contains(ae)&&(ae.tagName==="TEXTAREA"||(ae.tagName==="INPUT"&&!/^(checkbox|radio|button|submit)$/.test(ae.type)))){S.pending=true;return}
+  if(ae&&$("#view").contains(ae)&&(ae.tagName==="TEXTAREA"||(ae.tagName==="INPUT"&&!/^(checkbox|radio|button|submit|range)$/.test(ae.type)))){S.pending=true;return}
   S.pending=false;
   var c=ctx();
   $("#p-label").textContent=plabel(S.period);
@@ -144,9 +147,9 @@ function kpiRows(seat,vals,editable){
   return ks.map(function(k){var due=isDue(k,S.period),v=(vals&&vals[k.k])||{},a=v.a==null?null:+v.a,st=kstat(k,a);
     var act;
     if(!due)act='<span class="chip">Next due '+esc(plabel(nextDue(k,S.period)))+'</span>';
-    else if(editable&&k.op==="yn")act='<div class="act"><select id="a-'+esc(k.k)+'" data-k="'+esc(k.k)+'" data-f="a" aria-label="Result for '+esc(k.name)+'"><option value="">Not entered</option><option value="1"'+(a===1?" selected":"")+'>Yes</option><option value="0"'+(a===0?" selected":"")+'>No</option></select></div>';
+    else if(editable&&k.op==="yn")act='<div class="act">'+gradeInput(k,a)+'</div>';
     else if(editable)act='<div class="act"><input type="number" step="any" inputmode="decimal" id="a-'+esc(k.k)+'" data-k="'+esc(k.k)+'" data-f="a" value="'+(a==null?"":esc(a))+'" aria-label="Actual for '+esc(k.name)+'"><span class="mono">'+esc(k.unit||"")+'</span></div>';
-    else act='<div class="act"><span class="val">'+(a==null?"—":k.op==="yn"?(a?"Yes":"No"):esc(a))+'</span><span class="mono">'+(a==null?"":esc(k.unit||""))+'</span></div>';
+    else act='<div class="act"><span class="val">'+(k.op==="yn"?gradeText(a):a==null?"—":esc(a))+'</span><span class="mono">'+(a==null||k.op==="yn"?"":esc(k.unit||""))+'</span></div>';
     var nt=!due?"":editable?'<input type="text" maxlength="400" id="n-'+esc(k.k)+'" data-k="'+esc(k.k)+'" data-f="n" value="'+esc(v.n||"")+'" placeholder="Evidence or note" aria-label="Note for '+esc(k.name)+'">':(v.n?'<p style="margin:0">'+esc(v.n)+'</p>':"");
     var w=wOf(k,S.period),wt=(k.w==null&&k.w0==null)?"":(w?"Weight "+w+"%":"Not weighted until April");
     return '<div class="kpi'+(due?"":" off")+'"><div><h3>'+esc(k.name)+'</h3>'+(k.meaning?'<p>'+esc(k.meaning)+'</p>':'')+(k.measure?'<p><b>Measured:</b> '+esc(k.measure)+'</p>':'')+(k.how?'<p><b>How to hit it:</b> '+esc(k.how)+'</p>':'')+kpiHint(seat,k)+'</div>'
@@ -742,7 +745,7 @@ function suggest(seat,k){var out=[],prev=entryOf(seat.id,shift(S.period,-1)),pv=
   var n=String(k.name||"").toLowerCase(),s;
   if(n.indexOf("first-time-right")>=0){s=delivKpi(seat.team,S.period);if(s.coded)out.push(["From projects",s.ftr])}
   if(n.indexOf("on time")>=0){s=delivKpi(seat.team,S.period);if(s.issued)out.push(["From projects",s.ot])}
-  if(pv&&pv.a!=null&&k.op!=="yn")out.push(["Last month",pv.a]);
+  if(pv&&pv.a!=null)out.push(["Last month",pv.a]);
   return out}
 function viewFill(c){
   if(!S.fillInit){S.fillInit=true;if(new Date().getDate()<=10&&S.period===curPeriod()&&shift(S.period,-1)>=FIRST)S.period=shift(S.period,-1)}
@@ -761,12 +764,12 @@ function viewFill(c){
     +'<div class="fc-score"><span class="lbl">Score so far</span><b class="'+(sc==null?"":sc>=90?"good":sc>=70?"warn":"bad")+'">'+(sc==null?"—":Math.round(sc)+"%")+'</b></div></div>';
   h+=due.map(function(k,i){var v=vals[k.k]||{},a=v.a==null?null:+v.a,stt=kstat(k,a),sg=editable?suggest(s,k):[],w=wOf(k,S.period);
     var inp;
-    if(!editable)inp='<b class="fk-val">'+(a==null?"—":k.op==="yn"?(a?"Yes":"No"):esc(a)+" "+esc(k.unit||""))+'</b>';
-    else if(k.op==="yn")inp='<div class="seg" role="group" aria-label="'+esc(k.name)+'"><button class="'+(a===1?"on good":"")+'" data-yn="'+esc(k.k)+'" data-v="1" aria-pressed="'+(a===1)+'">Yes</button><button class="'+(a===0?"on bad":"")+'" data-yn="'+esc(k.k)+'" data-v="0" aria-pressed="'+(a===0)+'">No</button></div>';
+    if(!editable)inp='<b class="fk-val">'+(k.op==="yn"?gradeText(a):a==null?"—":esc(a)+" "+esc(k.unit||""))+'</b>';
+    else if(k.op==="yn")inp=gradeInput(k,a);
     else inp='<div class="fk-in"><input type="number" step="any" inputmode="decimal" data-k="'+esc(k.k)+'" data-f="a" value="'+(a==null?"":esc(a))+'" placeholder="Result" aria-label="Result for '+esc(k.name)+'"><span class="mono">'+esc(k.unit||"")+'</span></div>';
     return '<div class="fk'+(a!=null?" filled":"")+'"><div class="fk-n"><span class="fk-i">'+(i+1)+'</span><div><b>'+esc(k.name)+'</b><span class="t2">Target '+tgt(k)+(w&&(k.w!=null||k.w0!=null)?' · weight '+w+'%':"")+(k.freq&&!/month/i.test(k.freq)?' · '+esc(k.freq):"")+'</span></div></div>'
       +'<div class="fk-a">'+inp+(a!=null&&stt[0]!=="—"?'<span class="chip '+stt[1]+'">'+stt[0]+'</span>':"")+'</div>'
-      +(sg.length?'<div class="fk-s">'+sg.map(function(x){return '<button class="btn sm" data-sug="'+esc(k.k)+'" data-v="'+esc(x[1])+'">'+esc(x[0])+': '+esc(x[1])+' '+esc(k.unit||"")+'</button>'}).join("")+'</div>':"")
+      +(sg.length?'<div class="fk-s">'+sg.map(function(x){return '<button class="btn sm" data-sug="'+esc(k.k)+'" data-v="'+esc(x[1])+'">'+esc(x[0])+': '+esc(x[1])+(k.op==="yn"?" / 10":" "+esc(k.unit||""))+'</button>'}).join("")+'</div>':"")
       +'<details class="fk-d"'+(v.n?" open":"")+'><summary>'+(v.n?"Note":"Add a note")+(k.meaning||k.measure?" · what this means":"")+'</summary>'+(k.meaning?'<p>'+esc(k.meaning)+'</p>':"")+(k.measure?'<p><b>Measured:</b> '+esc(k.measure)+'</p>':"")
       +(editable?'<input type="text" maxlength="400" data-k="'+esc(k.k)+'" data-f="n" value="'+esc(v.n||"")+'" placeholder="Evidence or note (optional)" aria-label="Note for '+esc(k.name)+'">':(v.n?'<p>'+esc(v.n)+'</p>':""))+'</details></div>'}).join("");
   var pen=penalties(s,S.period);if(pen.length)h+='<div class="pad hint0">Quality deductions this month: '+pen.map(function(x){return '−'+x.pts+' pts · '+esc(x.t)+' · '+esc(x.what||"")}).join("; ")+'.</div>';
@@ -899,10 +902,11 @@ document.addEventListener("input",function(ev){var t=ev.target;
       hits.forEach(function(h){var b=document.createElement("button");b.className="btn sm";b.dataset.pick=h.id;b.dataset.seat=seat;b.textContent=h.name||"Unnamed account";box.appendChild(b)})});return}
   if(!t.dataset||!t.dataset.k)return;
   var k=t.dataset.k,d=S.draft[k]||(S.draft[k]={a:null,n:""});
-  if(t.dataset.f==="a")d.a=t.value===""||isNaN(+t.value)?null:+t.value;else d.n=t.value;S.dirty=true;if(S.tab==="fill")fillAutosave()});
+  if(t.dataset.f==="a")d.a=t.value===""||isNaN(+t.value)?null:+t.value;else d.n=t.value;
+  if(t.type==="range"){var o=t.parentNode.querySelector("output");if(o)o.textContent=t.value+" / 10";t.parentNode.classList.remove("unset")}S.dirty=true;if(S.tab==="fill")fillAutosave()});
 document.addEventListener("change",function(ev){var t=ev.target;
   if(t.id==="viewas"){S.viewAs=t.value||null;S.sel=null;S.dirty=false;S.assign=null;render();return}
-  if(t.dataset&&(t.dataset.k||t.dataset.tp)){S.pending=true}
+  if(t.dataset&&(t.dataset.k||t.dataset.tp)){S.pending=true;if(t.type==="range"){render();return}}
   if(gdFilter(t)){render();return}
   if(t.closest&&t.closest("#pform")&&(t.dataset.pd||t.dataset.ph!=null||/^pf-(start|days|hours)$/.test(t.id))){collectForm();render()}});
 document.addEventListener("focusout",function(ev){if(ev.target&&ev.target.id==="asg-q")return;setTimeout(function(){if(S.pending)render()},0)});

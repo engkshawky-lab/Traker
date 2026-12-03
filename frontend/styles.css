@@ -293,3 +293,11 @@ table.rp input,table.rp select{width:100%;min-width:120px;box-sizing:border-box}
 .fk-d input{width:100%;box-sizing:border-box;margin-top:6px}
 .fill-act{position:sticky;bottom:0;background:var(--surface,#fff);z-index:2}
 @media (max-width:700px){.fk{grid-template-columns:1fr}.fk-s{grid-column:1}.fc-score{text-align:left}}
+
+/* 0-10 grade slider */
+.grade{display:flex;align-items:center;gap:12px;min-width:220px;flex:1 1 220px}
+.grade input[type=range]{flex:1;accent-color:var(--accent);height:28px;min-width:0}
+.grade output{font-weight:700;font-size:18px;min-width:64px}
+.grade.unset input[type=range]{opacity:.45}.grade.unset output{font-weight:500;font-size:13px;color:var(--muted)}
+.ticks{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);padding:0 4px;margin-right:76px;flex-basis:100%}
+.fk-a .ticks{order:3}
