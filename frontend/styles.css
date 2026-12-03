@@ -316,3 +316,13 @@ table.rp input,table.rp select{width:100%;min-width:120px;box-sizing:border-box}
 .on-sub{font-size:12.5px;color:var(--muted);padding:0 10px 8px 58px}.on-sub summary{cursor:pointer}.on-sub .ok{color:var(--good)}.on-sub .bad{color:var(--bad)}
 .on-sub ul{margin:6px 0 0;padding-left:16px;display:grid;gap:4px}
 @media (max-width:700px){.org-kids{margin-left:10px;padding-left:12px;grid-template-columns:1fr}}
+
+/* scorecard in the four pillars, as on the printed job card */
+.pils{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:14px;padding:14px 16px}
+.pil{border:2px solid var(--pc);border-radius:14px;overflow:hidden;background:var(--surface,#fff);min-width:0}
+.pil-h{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--pc);color:var(--pt,#fff);padding:10px 14px}
+.pil-h b{display:block;font-size:17px}.pil-h i{font-size:12.5px;opacity:.9}.pil-h span{font-size:26px;font-weight:800}
+.pil table{font-size:13px}.pil th{font-size:11.5px}.pil tr.off td{color:var(--muted)}
+.p-num{--pc:#1f2a6b}.p-cus{--pc:#e8a412;--pt:#1b1b1b}.p-pro{--pc:#2f45c9}.p-lea{--pc:#127567}
+.bands{display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-top:1px solid var(--line)}.bands .hint0{flex:1 1 300px}
+.pil td:nth-child(2),.pil td:nth-child(3){white-space:nowrap}.pil td,.pil th{padding-inline:8px}

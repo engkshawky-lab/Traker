@@ -163,10 +163,28 @@ function history(seat){var h="";for(var i=5;i>=0;i--){var p=shift(S.period,-i);i
 function signInBox(c){
   return '<section class="sheet"><h2>No job card linked</h2><div class="empty">Your account is not linked to a job card yet. Ask HR or an administrator to link it under Users.</div></section>'}
 
+/* ---------- the job card's scorecard: KPIs in the four pillars of the balanced scorecard, as printed on the card ---------- */
+var PILLARS=[["Numbers","Are we creating value?","p-num"],["Customer","Are the people we serve satisfied?","p-cus"],["Process & workflow","Do we work well?","p-pro"],["Learning & coaching","Are we growing?","p-lea"]];
+function wtxt(v){return v==null||+v===0?"—":esc(v)+"%"}
+function scorecard(seat,vals,mine){
+  var ks=kpisOf(seat);if(!ks.length)return "";
+  var other=ks.filter(function(k){return !PILLARS.some(function(p){return p[0]===k.pillar})});
+  var groups=PILLARS.map(function(p){return [p,ks.filter(function(k){return k.pillar===p[0]})]});
+  if(other.length)groups.push([["Other","",""],other]);
+  function box(g){var p=g[0],list=g[1],tot=list.reduce(function(s,k){return s+(+k.w||0)},0);
+    return '<div class="pil '+p[2]+'"><div class="pil-h"><div><b>'+esc(p[0])+'</b>'+(p[1]?'<i>'+esc(p[1])+'</i>':"")+'</div><span>'+Math.round(tot)+'%</span></div><div class="scroll"><table><thead><tr><th>KPI</th><th>Target</th><th>Measured</th><th class="num">Jan–Mar</th><th class="num">From Apr</th><th>'+esc(MON[+S.period.slice(5)-1])+'</th></tr></thead><tbody>'
+      +(list.length?list.map(function(k){var due=isDue(k,S.period),v=(vals||{})[k.k]||{},x=v.a==null?null:+v.a,st=kstat(k,x);
+        return '<tr'+(due?"":' class="off"')+'><td>'+esc(k.name)+'</td><td><b>'+tgt(k)+'</b></td><td>'+esc(k.freq||"Monthly")+'</td><td class="num">'+wtxt(k.w0)+'</td><td class="num">'+wtxt(k.w)+'</td><td>'+(!due?'<span class="t2">Not due</span>':x==null?'<span class="t2">—</span>':'<b>'+(k.op==="yn"?gradeText(x):esc(x)+(k.unit&&k.unit.length<4?esc(k.unit):""))+'</b> <span class="chip '+st[1]+'">'+st[0]+'</span>')+'</td></tr>'}).join("")
+        :'<tr><td colspan="6">—</td></tr>')+'</tbody></table></div></div>'}
+  return '<section class="sheet sc"><h2>'+(mine?"Your scorecard":"Scorecard")+'<span class="sp"></span><span class="hint0">'+esc(seat.name)+' · '+esc(seat.title)+'</span></h2>'
+    +'<p class="pad hint0" style="padding-bottom:0">KPIs grouped in the four pillars of the balanced scorecard. <b>Measured</b> = how often the result is counted. <b>Jan–Mar</b> = starter weights (learning period: results are recorded and discussed but do not affect pay or promotion) · <b>From Apr</b> = full weights. Each weight column adds up to 100%.</p>'
+    +'<div class="pils">'+groups.map(box).join("")+'</div>'
+    +'<div class="bands pad"><span class="chip good">90+ On track</span><span class="chip warn">70–89 At risk</span><span class="chip bad">&lt; 70 Off track</span><span class="hint0">Each KPI scores your result ÷ the target (up to 120%); for “lower is better” KPIs it is the target ÷ your result. Graded KPIs score the grade × 10. Each score is multiplied by its weight; the total is divided by the weights of the KPIs due that month.</span></div></section>'}
+
 function viewMy(c){
   if(!c.seat)return signInBox(c);
   var seat=c.seat,st=statusOf(seat.id,S.period),e=entryOf(seat.id,S.period),sc=e?score(seat,e.vals,S.period):null,m=seat.manager&&S.roster[seat.manager];
-  var h='<section class="sheet">'+titleBlock(seat,st,sc)+kpiRows(seat,(e&&e.vals)||{},false);
+  var h=scorecard(seat,(e&&e.vals)||{},true)+'<section class="sheet"><h2>What each KPI means</h2>'+titleBlock(seat,st,sc)+kpiRows(seat,(e&&e.vals)||{},false);
   h+='<div class="actions"><span class="hint">'+(st==="none"?"No results entered for "+esc(plabel(S.period))+" yet. ":st==="draft"?"These results are still a draft. ":"")+(m?'Your results are entered by '+esc(m.name)+'.':(canFill(c,seat.id)?'You enter your own results: <button class="btn sm" data-open="'+esc(seat.id)+'" data-goto="company">Fill this month</button>':''))+'</span></div>';
   return h+'</section>'+penSheet(seat)+'<section class="sheet"><h2>Last six months · target attainment</h2><div class="hist">'+history(seat)+'</div></section>'}
 
@@ -196,7 +214,7 @@ function detail(c){
     h+='<div class="actions"><button class="btn" data-save="draft">Save draft</button><button class="btn pri" data-save="final">Finalise month</button><span class="hint">'+done+' of '+due.length+' KPIs due this month filled'+(S.dirty?' · unsaved changes':'')+(uidOfSeat(s.id)?'':' · '+esc(s.name)+' has no confirmed account yet and will see this after signing in')+'</span></div>'}
   else if(fill)h+='<div class="actions"><button class="btn" data-save="reopen">Reopen to correct</button><span class="hint">This month is final and visible to '+esc(s.name)+'.</span></div>';
   else if(c.preview)h+='<div class="actions"><span class="hint">Filling is switched off in preview.</span></div>';
-  return h+'</section>'+penSheet(s)+'<section class="sheet"><h2>'+esc(s.name)+' · last six months</h2><div class="hist">'+history(s)+'</div></section>'}
+  return h+'</section>'+(editable?"":scorecard(s,vals,false))+penSheet(s)+'<section class="sheet"><h2>'+esc(s.name)+' · last six months</h2><div class="hist">'+history(s)+'</div></section>'}
 
 function tiles(list){
   var act=list.filter(function(s){return !s.vacant}),dr=0,fin=0,sw=0,n=0;
