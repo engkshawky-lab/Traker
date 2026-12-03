@@ -27,12 +27,12 @@
   };
   function icon(name, size) { return '<svg class="ic" width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[name] || P.list) + '</svg>'; }
   var NAVICON = { home: "home", my: "target", hours: "clock", month: "calendar", requests: "sun", attendance: "check", perf: "star", tickets: "ticket", directory: "people",
-    team: "people", teamreq: "sun", appraise: "star", deleg: "swap", projects: "folder", tasks: "list", taskprog: "chart", objectives: "flag", company: "chart", exec: "chart",
+    team: "people", teamreq: "sun", appraise: "star", deleg: "swap", projects: "folder", deliverables: "check", tasks: "list", taskprog: "chart", objectives: "flag", company: "chart", exec: "chart",
     depts: "chart", resources: "people", budgets: "money", invoices: "money", cash: "money", rates: "money", employees: "people", attadmin: "check", payroll: "lock",
     otan: "clock", access: "lock", org: "gear", templates: "book", apptpl: "book", roleperm: "lock", logins: "lock" };
 
   /* ---------- a simpler menu: everyday items first, the rest under "More" ---------- */
-  var EVERYDAY = { home: 1, my: 1, hours: 1, team: 1, projects: 1, requests: 1, objectives: 1, company: 1, exec: 1, employees: 1, access: 1 };
+  var EVERYDAY = { home: 1, my: 1, hours: 1, team: 1, projects: 1, deliverables: 1, requests: 1, objectives: 1, company: 1, exec: 1, employees: 1, access: 1 };
   var RENAME = { my: "My KPIs", hours: "My timesheet", team: "My team", requests: "Leave", company: "Company KPIs", exec: "Dashboard", access: "Users", teamreq: "Leave approvals" };
   var baseNav = window.MOD.nav, baseView = window.MOD.view, baseHas = window.MOD.has;
   function moreOpen() { try { return localStorage.getItem("tr-more") === "1"; } catch (e) { return false; } }

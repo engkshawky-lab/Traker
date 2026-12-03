@@ -75,6 +75,7 @@
     ["appraise", "Manager appraisals", "Team", function (c) { return c.eff === "leader" || c.eff === "management"; }],
     ["deleg", "Approval delegation", "Team", function (c) { return !!c.mine && is("team_leader", "pm", "executive"); }],
     ["projects", "Projects", "Projects"],
+    ["deliverables", "Deliverables tracker", "Projects"],
     ["tasks", "Tasks", "Projects", function (c) { return !!c.seat || c.eff === "management"; }],
     ["taskprog", "Task progress", "Projects", function (c) { return c.eff === "leader" || c.eff === "management" || is("doc_control"); }],
     ["objectives", "Objectives", "Projects"],

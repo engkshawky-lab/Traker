@@ -94,7 +94,7 @@ function render(){
   $("#p-prev").disabled=S.period<=FIRST;$("#p-next").disabled=S.period>=curPeriod();
   var tabs=[["my","My KPIs"]];
   if(c.seat)tabs.push(["hours","Timesheets"]);
-  if(c.seat||c.eff==="management"){tabs.push(["projects","Projects"]);tabs.push(["objectives","Objectives"])}
+  if(c.seat||c.eff==="management"){tabs.push(["projects","Projects"]);tabs.push(["deliverables","Deliverables tracker"]);tabs.push(["objectives","Objectives"])}
   if(c.eff==="leader"||(c.eff==="management"&&c.seat&&descendants(c.seatId).length))tabs.push(["team","My team"]);
   if(c.eff==="management")tabs.push(["company","Company"]);
   if(S.me.canUsers)tabs.push(["access","Users"]);
@@ -124,6 +124,7 @@ function render(){
   else if(S.tab==="team")v.innerHTML=viewTeam(c);
   else if(S.tab==="hours")v.innerHTML=viewHours(c);
   else if(S.tab==="projects")v.innerHTML=viewProjects(c);
+  else if(S.tab==="deliverables")v.innerHTML=viewDeliverables(c);
   else if(S.tab==="objectives")v.innerHTML=viewObjectives(c);
   else if(window.MOD&&window.MOD.has(S.tab))v.innerHTML=window.MOD.view(S.tab,c);
   else if(S.tab==="company")v.innerHTML=viewCompany(c);
@@ -585,7 +586,7 @@ function formClick(t,d){
 
 
 /* ----- deliverables from an Excel (.xlsx) or CSV sheet ----- */
-function importBox(k){return '<div class="addrow pad imp"><span class="lbl" style="flex-basis:100%">Import deliverables from Excel</span><input type="file" id="dimp-'+k+'" accept=".xlsx,.csv" aria-label="Deliverables sheet"><button class="btn sm pri" data-dimp="'+k+'">Import sheet</button><button class="btn sm" data-dtpl="1">Download template</button><span class="hint0">Columns: Deliverable, Department, Due date'+(k==="tr"?" (optional: Status, Issued date, Revision, Review code, Code date)":"")+'. Rows are added to the list.</span></div>'}
+function importBox(k){return '<div class="addrow pad imp"><span class="lbl" style="flex-basis:100%">Import deliverables from Excel</span><input type="file" id="dimp-'+k+'" accept=".xlsx,.csv" aria-label="Deliverables sheet"><button class="btn sm pri" data-dimp="'+k+'">Import sheet</button><button class="btn sm" data-dtpl="1">Download template</button><span class="hint0">Columns: Deliverable, Department, Due date'+(k==="tr"?" (optional: Status, Sent date, Revision, Review code, Code date, Comments, Review action)":"")+'. Rows are added to the list.</span></div>'}
 function xDate(v){v=String(v==null?"":v).trim();if(!v)return "";
   if(/^\d+(\.\d+)?$/.test(v)){var n=+v;if(n>20000&&n<80000){var d=new Date(Date.UTC(1899,11,30)+Math.round(n)*864e5);return d.toISOString().slice(0,10)}return ""}
   var m=v.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);if(m)return m[1]+"-"+("0"+m[2]).slice(-2)+"-"+("0"+m[3]).slice(-2);
@@ -598,14 +599,14 @@ function sheetDeliverables(rows){
   var hi=-1,col={};
   for(var i=0;i<Math.min(rows.length,15)&&hi<0;i++){var r=(rows[i]||[]).map(function(x){return String(x==null?"":x).trim().toLowerCase()});
     r.forEach(function(x,j){if(col.name==null&&/deliverable|drawing|title|^name|document/.test(x))col.name=j;else if(col.dept==null&&/department|discipline|dept/.test(x))col.dept=j;
-      else if(col.codeDate==null&&/code date|review date/.test(x))col.codeDate=j;else if(col.due==null&&/due|planned|target/.test(x))col.due=j;else if(col.issued==null&&/issue/.test(x))col.issued=j;
-      else if(col.rev==null&&/^rev/.test(x))col.rev=j;else if(col.code==null&&/code|status code/.test(x))col.code=j;else if(col.status==null&&/status/.test(x))col.status=j});
+      else if(col.codeDate==null&&/code date|review date/.test(x))col.codeDate=j;else if(col.due==null&&/due|planned|target/.test(x))col.due=j;else if(col.issued==null&&/issue|sent|submi/.test(x))col.issued=j;
+      else if(col.comments==null&&/comment|remark/.test(x))col.comments=j;else if(col.action==null&&/action/.test(x))col.action=j;else if(col.rev==null&&/^rev/.test(x))col.rev=j;else if(col.code==null&&/code|status code/.test(x))col.code=j;else if(col.status==null&&/status/.test(x))col.status=j});
     if(col.name!=null&&(col.dept!=null||col.due!=null))hi=i;else col={}}
   if(hi<0)return null;
   var out=[];rows.slice(hi+1).forEach(function(r){r=r||[];var name=String(r[col.name]==null?"":r[col.name]).trim();if(!name)return;
     var g=function(k){return col[k]==null?"":String(r[col[k]]==null?"":r[col[k]]).trim()};
     var code=CODES.filter(function(c){return c.toLowerCase()===g("code").toLowerCase()})[0]||"",issued=xDate(g("issued")),st=["Planned","In progress","Issued"].filter(function(s){return s.toLowerCase()===g("status").toLowerCase()})[0]||(issued?"Issued":"Planned");
-    out.push({name:name.slice(0,140),dept:xDept(g("dept")),due:xDate(g("due")),status:st,issued:st==="Issued"?issued:"",rev:g("rev").slice(0,10),code:code,codeDate:code?(xDate(g("codeDate"))||iso(new Date())):""})});
+    out.push({name:name.slice(0,140),dept:xDept(g("dept")),due:xDate(g("due")),status:st,issued:st==="Issued"?issued:"",rev:g("rev").slice(0,10),code:code,codeDate:code?(xDate(g("codeDate"))||iso(new Date())):"",comments:g("comments").slice(0,1500),action:ACTIONS.filter(function(x){return x.toLowerCase()===g("action").toLowerCase()})[0]||ACTION_OF[code]||""})});
   return out}
 function importDeliverables(k){var inp=$("#dimp-"+k),f=inp&&inp.files&&inp.files[0];if(!f){toast("Choose the Excel or CSV file first.");return}
   if(!window.PAYX||!window.PAYX.readSheet){toast("The sheet reader is not available.");return}
@@ -617,7 +618,7 @@ function importDeliverables(k){var inp=$("#dimp-"+k),f=inp&&inp.files&&inp.files
     if(k==="pf"){collectForm();S.pedit.deliverables=(S.pedit.deliverables||[]).filter(function(d){return String(d.name||"").trim()}).concat(list);render();toast(msg+" Save the project to keep them.");return}
     var pr=S.psel&&S.projects[S.psel];if(!pr)return;saveDeliv(pr,function(a){list.forEach(function(d){a.push(d)})},msg)})
   .catch(function(){toast("Could not read that file. Save it as .xlsx or .csv and try again.")})}
-function delivTemplate(){if(window.MODX&&window.MODX.csv)window.MODX.csv("deliverables-template.csv",["Deliverable","Department","Due date","Status","Issued date","Revision","Review code","Code date"],[["A-101 Ground floor plan","Architecture","2027-02-15","Planned","","","",""],["S-201 Slab reinforcement","Structural","2027-03-01","Planned","","","",""]])}
+function delivTemplate(){if(window.MODX&&window.MODX.csv)window.MODX.csv("deliverables-template.csv",["Deliverable","Department","Due date","Status","Sent date","Revision","Review code","Code date","Comments","Review action"],[["A-101 Ground floor plan","Architecture","2027-02-15","Planned","","","","","",""],["S-201 Slab reinforcement","Structural","2027-03-01","Issued","2027-02-27","R00","B","2027-03-05","Update the rebar notes","Proceed with comments"]])}
 function projClick(t,d){
   if(d.dimp){importDeliverables(d.dimp);return true}
   if(d.dtpl){delivTemplate();return true}
@@ -686,6 +687,8 @@ function delivTab(c,pr){
       +'<label class="f"><span class="lbl">Revision</span><input type="text" id="de-rev" maxlength="10" placeholder="R00" value="'+esc(d.rev||"")+'"></label>'
       +'<label class="f"><span class="lbl">Review code</span><select id="de-code">'+sel(d.code,[""].concat(CODES))+'</select></label>'
       +'<label class="f"><span class="lbl">Code date</span><input type="date" id="de-codeDate" value="'+esc(d.codeDate||"")+'"></label>'
+      +'<label class="f"><span class="lbl">Review action</span><select id="de-action">'+sel(d.action,[""].concat(ACTIONS))+'</select></label>'
+      +'<label class="f full"><span class="lbl">Reviewer comments</span><textarea id="de-comments" rows="2" maxlength="1500">'+esc(d.comments||"")+'</textarea></label>'
       +'<div class="full"><button class="btn pri" data-dsave="'+i+'">Save</button> <button class="btn" data-dedit="">Cancel</button> <button class="btn" data-drem="'+i+'">Remove</button> <span style="color:var(--muted);font-size:13px">Code '+esc(badCodes().join(" or "))+' takes '+g.c+' points off the department’s team leader and team for the month of the code date.</span></div></div></td></tr>';return}
     var lateRow=d.status!=="Issued"&&d.due&&d.due<today,missed=d.status==="Issued"&&d.due&&d.issued&&d.issued>d.due,hit=isBad(d.code)?hitBy(pr,d):[];
     h+='<tr><td><b>'+esc(d.name)+'</b>'+(d.rev?'<span class="t2 mono">'+esc(d.rev)+'</span>':"")+'</td><td>'+esc(d.dept||"—")+'</td><td class="mono"'+(lateRow?' style="color:var(--bad)"':"")+'>'+esc(d.due||"—")+(lateRow?" · late":"")+'</td><td class="mono"'+(missed?' style="color:var(--bad)"':"")+'>'+esc(d.issued||"—")+(missed?" · after due":"")+'</td><td>'+esc(d.status||"Planned")+'</td><td>'+codeChip(d)+(d.codeDate?'<span class="t2 mono">'+esc(d.codeDate)+'</span>':"")+'</td>'
@@ -720,12 +723,67 @@ function delivClick(t,d){
   if(d.dadd){saveDeliv(pr,function(a){a.push({name:"New deliverable",dept:(pr.depts||[])[0]||"",due:"",status:"Planned",issued:"",rev:"",code:"",codeDate:""})},"Deliverable added. Update its details.");S.dedit=(pr.deliverables||[]).length;return true}
   if(d.drem){var ri=+d.drem;if(!d.sure){d.sure="1";t.textContent="Confirm remove";return true}saveDeliv(pr,function(a){a.splice(ri,1)},"Deliverable removed.");return true}
   if(d.dsave){var i=+d.dsave,name=$("#de-name").value.trim();if(!name){toast("Name the deliverable.");return true}
-    var today=iso(new Date()),v={name:name,dept:$("#de-dept").value,due:$("#de-due").value,status:$("#de-status").value,issued:$("#de-issued").value,rev:$("#de-rev").value.trim(),code:$("#de-code").value,codeDate:$("#de-codeDate").value};
+    var today=iso(new Date()),v={name:name,dept:$("#de-dept").value,due:$("#de-due").value,status:$("#de-status").value,issued:$("#de-issued").value,rev:$("#de-rev").value.trim(),code:$("#de-code").value,codeDate:$("#de-codeDate").value,comments:$("#de-comments").value.trim().slice(0,1500),action:$("#de-action").value||ACTION_OF[$("#de-code").value]||""};
     if(v.status==="Issued"&&!v.issued)v.issued=today;if(v.status!=="Issued")v.issued="";
     if(v.code&&!v.codeDate)v.codeDate=today;if(!v.code)v.codeDate="";
     saveDeliv(pr,function(a){a[i]=v},isBad(v.code)?"Saved. Code "+v.code+" is deducted from "+(v.dept||"the department")+"’s KPI scores for "+plabel(v.codeDate.slice(0,7))+".":"Deliverable saved.");return true}
   return false}
 
+
+/* ---------- deliverables tracker: every project's deliverables in one place ---------- */
+var ACTIONS=["Proceed","Proceed with comments","Revise and resubmit","Resubmit for record","Rejected — redo","Awaiting review","Closed"];
+var ACTION_OF={A:"Proceed",B:"Proceed with comments",C:"Revise and resubmit",D:"Rejected — redo",Rejected:"Rejected — redo"};
+function dayDiff(a,b){var x=a.split("-"),y=b.split("-");return Math.round((Date.UTC(+x[0],+x[1]-1,+x[2])-Date.UTC(+y[0],+y[1]-1,+y[2]))/864e5)}
+/* on time: sent on or before the due date; late: sent after it; overdue: not sent and past due */
+function timing(d){var today=iso(new Date());
+  if(d.status==="Issued"&&d.issued){if(!d.due)return ["Sent","",""];var n=dayDiff(d.issued,d.due);return n<=0?["On time","good",n<0?(-n)+" day"+(n<-1?"s":"")+" early":"on the due date"]:["Late","bad",n+" day"+(n>1?"s":"")+" after due"]}
+  if(!d.due)return ["No due date","",""];var m=dayDiff(d.due,today);
+  return m<0?["Overdue","bad",(-m)+" day"+(m<-1?"s":"")+" past due"]:m<=7?["Due soon","warn","in "+m+" day"+(m!==1?"s":"")]:["Not due yet","","in "+m+" days"]}
+function allDeliverables(){var out=[];projects().forEach(function(pr){(pr.deliverables||[]).forEach(function(d,i){out.push({pr:pr,d:d,i:i})})});return out}
+function viewDeliverables(c){
+  var f=S.gdf||(S.gdf={p:"",dept:"",st:"",q:""}),all=allDeliverables(),tn=teamNames();
+  var rows=all.filter(function(x){var t=timing(x.d)[0];
+    if(f.p&&x.pr.id!==f.p)return false;if(f.dept&&x.d.dept!==f.dept)return false;
+    if(f.st==="late"&&t!=="Late"&&t!=="Overdue")return false;if(f.st==="ontime"&&t!=="On time")return false;if(f.st==="soon"&&t!=="Due soon")return false;
+    if(f.st==="nocode"&&!(x.d.status==="Issued"&&!x.d.code))return false;if(f.st==="bad"&&!(isBad(x.d.code)||x.d.code==="D"||x.d.code==="Rejected"))return false;
+    if(f.st==="open"&&!(x.d.action==="Revise and resubmit"||x.d.action==="Rejected — redo"||x.d.action==="Resubmit for record"))return false;
+    if(f.q&&(x.d.name+" "+(x.d.comments||"")+" "+x.pr.name).toLowerCase().indexOf(f.q.toLowerCase())<0)return false;return true})
+    .sort(function(a,b){return String(a.d.due||"9999").localeCompare(String(b.d.due||"9999"))});
+  var cnt=function(fn){return all.filter(fn).length},sent=cnt(function(x){return x.d.status==="Issued"}),ontime=cnt(function(x){return timing(x.d)[0]==="On time"}),
+    late=cnt(function(x){var t=timing(x.d)[0];return t==="Late"||t==="Overdue"}),wait=cnt(function(x){return x.d.status==="Issued"&&!x.d.code}),resub=cnt(function(x){return /resubmit|redo/i.test(x.d.action||"")});
+  var h='<section class="sheet"><h2>Deliverables tracker · all projects</h2><div class="tiles"><div><span class="lbl">Sent</span><div class="big">'+sent+' / '+all.length+'</div></div><div><span class="lbl">Sent on time</span><div class="big">'+(sent?Math.round(ontime/sent*100):0)+'%</div><p class="hint0">'+ontime+' of '+sent+'</p></div><div><span class="lbl">Late or overdue</span><div class="big" style="color:var(--'+(late?"bad":"ink")+')">'+late+'</div></div><div><span class="lbl">Waiting for a code</span><div class="big">'+wait+'</div></div><div><span class="lbl">To resubmit</span><div class="big" style="color:var(--'+(resub?"warn":"ink")+')">'+resub+'</div></div></div>';
+  h+='<div class="filters"><select id="gd-p" aria-label="Project"><option value="">All projects</option>'+projects().map(function(p){return '<option value="'+esc(p.id)+'"'+(f.p===p.id?" selected":"")+'>'+esc((p.code?p.code+" ":"")+p.name)+'</option>'}).join("")+'</select>'
+    +'<select id="gd-dept" aria-label="Department"><option value="">All departments</option>'+tn.map(function(t){return '<option'+(f.dept===t?" selected":"")+'>'+esc(t)+'</option>'}).join("")+'</select>'
+    +'<select id="gd-st" aria-label="Show">'+[["","Everything"],["late","Late or overdue"],["soon","Due in the next 7 days"],["ontime","Sent on time"],["nocode","Sent, waiting for a code"],["bad","Coded "+badCodes().concat(["D","Rejected"]).filter(function(x,i,arr){return arr.indexOf(x)===i}).join(", ")],["open","Need resubmission"]].map(function(o){return '<option value="'+o[0]+'"'+(f.st===o[0]?" selected":"")+'>'+o[1]+'</option>'}).join("")+'</select>'
+    +'<input type="search" id="gd-q" placeholder="Search drawing or comment" value="'+esc(f.q)+'" aria-label="Search"></div>';
+  h+='<div class="scroll"><table class="gd"><thead><tr><th>Project</th><th>Deliverable</th><th>Due</th><th>Sent</th><th>On time?</th><th>Code</th><th>Comments</th><th>Review action</th><th></th></tr></thead><tbody>';
+  if(!rows.length)h+='<tr><td colspan="9" style="color:var(--muted)">'+(all.length?"Nothing matches these filters.":"No deliverables yet. Add them in a project, or import an Excel sheet from the project’s Deliverable tracker tab.")+'</td></tr>';
+  rows.forEach(function(x){var d=x.d,pr=x.pr,key=pr.id+"|"+x.i,tm=timing(d),can=canManage(c,pr);
+    if(S.gdedit===key&&can){h+='<tr class="sel"><td colspan="9"><div class="form" style="padding:6px 0"><div class="full"><b>'+esc(d.name)+'</b> <span class="t2" style="display:inline">'+esc(pr.name)+' · '+esc(d.dept||"")+' · due '+esc(d.due||"—")+'</span></div>'
+      +'<label class="f"><span class="lbl">Sent date</span><input type="date" id="gd-issued" value="'+esc(d.issued||"")+'"></label>'
+      +'<label class="f"><span class="lbl">Revision</span><input type="text" id="gd-rev" maxlength="10" placeholder="R00" value="'+esc(d.rev||"")+'"></label>'
+      +'<label class="f"><span class="lbl">Review code</span><select id="gd-code">'+[""].concat(CODES).map(function(o){return '<option'+(o===(d.code||"")?" selected":"")+'>'+esc(o)+'</option>'}).join("")+'</select></label>'
+      +'<label class="f"><span class="lbl">Code date</span><input type="date" id="gd-codeDate" value="'+esc(d.codeDate||"")+'"></label>'
+      +'<label class="f"><span class="lbl">Review action</span><select id="gd-action"><option value="">Pick, or set from the code</option>'+ACTIONS.map(function(o){return '<option'+(o===d.action?" selected":"")+'>'+esc(o)+'</option>'}).join("")+'</select></label>'
+      +'<label class="f full"><span class="lbl">Reviewer comments</span><textarea id="gd-comments" rows="3" maxlength="1500">'+esc(d.comments||"")+'</textarea></label>'
+      +'<div class="full"><button class="btn pri" data-gdsave="'+esc(key)+'">Save</button> <button class="btn" data-gdedit="">Cancel</button> <span class="hint0">A sent date marks the deliverable as sent. Leave it empty if it has not gone out yet.</span></div></div></td></tr>';return}
+    h+='<tr><td><span class="mono">'+esc(pr.code||"")+'</span><span class="t2">'+esc(pr.name)+'</span></td><td><b>'+esc(d.name)+'</b><span class="t2">'+esc(d.dept||"—")+(d.rev?' · <span class="mono">'+esc(d.rev)+'</span>':"")+'</span></td>'
+      +'<td class="mono">'+esc(d.due||"—")+'</td><td class="mono">'+esc(d.status==="Issued"?d.issued||"—":"—")+'</td>'
+      +'<td><span class="chip '+tm[1]+'">'+tm[0]+'</span>'+(tm[2]?'<span class="t2">'+esc(tm[2])+'</span>':"")+'</td>'
+      +'<td>'+(d.code?codeChip(d)+'<span class="t2 mono">'+esc(d.codeDate||"")+'</span>':d.status==="Issued"?'<span class="chip warn">Awaiting</span>':"—")+'</td>'
+      +'<td class="cmt">'+(d.comments?esc(d.comments):'<span class="t2">—</span>')+'</td>'
+      +'<td>'+(d.action?'<span class="chip '+(/resubmit|redo/i.test(d.action)?"bad":d.action==="Closed"||d.action==="Proceed"?"good":"warn")+'">'+esc(d.action)+'</span>':"—")+'</td>'
+      +'<td>'+(can?'<button class="btn sm" data-gdedit="'+esc(key)+'">Update</button>':"")+'</td></tr>'});
+  return h+'</tbody></table></div><div class="pad hint0">On time means sent on or before the due date. Review codes '+esc(badCodes().join(", "))+' also take points off the department’s KPIs, as set under Projects → Rules.</div></section>'}
+function gdClick(t,d){
+  if(d.gdedit!==undefined){S.gdedit=d.gdedit||null;render();return true}
+  if(d.gdsave){var k=d.gdsave.split("|"),pr=S.projects[k[0]],i=+k[1];if(!pr)return true;var old=(pr.deliverables||[])[i];if(!old)return true;
+    var today=iso(new Date()),v=clone(old),code=$("#gd-code").value;v.issued=$("#gd-issued").value;v.status=v.issued?"Issued":(old.status==="Issued"?"In progress":old.status||"Planned");
+    v.rev=$("#gd-rev").value.trim().slice(0,10);v.code=code;v.codeDate=code?($("#gd-codeDate").value||today):"";v.comments=$("#gd-comments").value.trim().slice(0,1500);v.action=$("#gd-action").value||ACTION_OF[code]||"";
+    if(code&&!v.issued){toast("Enter the sent date before the review code.");return true}
+    S.gdedit=null;saveDeliv(pr,function(a){a[i]=v},isBad(code)?"Saved. Code "+code+" is deducted from "+(v.dept||"the department")+"’s KPI scores for "+plabel(v.codeDate.slice(0,7))+".":"Deliverable updated.");return true}
+  return false}
+function gdFilter(t){if(!/^gd-(p|dept|st|q)$/.test(t.id||""))return false;var f=S.gdf||(S.gdf={});f[t.id.slice(3)]=t.value;return true}
 /* ---------- company objectives (annual operating plan) ---------- */
 var OSTAT={"Not started":"","On track":"good","At risk":"warn","Off track":"bad","Done":"good"};
 function canObj(c,k){return !c.preview&&!!S.db&&(S.me.role==="admin"||S.me.role==="executive"||(!!c.mine&&k.owner===c.mine))}
@@ -761,7 +819,7 @@ function objClick(t,d){
 document.addEventListener("click",function(ev){
   var t=ev.target.closest("button,a");if(!t)return;var d=t.dataset;
   if(t.tagName==="A"&&t.parentNode&&t.parentNode.id==="tabs"){var hh=t.getAttribute("href").slice(1);S.want=hh;if(S.tab!==hh){S.tab=hh;S.sel=null;S.assign=null;S.pedit=null;S.oedit=null;render()}return}
-  if(projClick(t,d)||objClick(t,d))return;
+  if(gdClick(t,d)||projClick(t,d)||objClick(t,d))return;
   if(t.id==="p-prev"&&S.period>FIRST){S.period=shift(S.period,-1);S.dirty=false;render()}
   else if(t.id==="p-next"&&S.period<curPeriod()){S.period=shift(S.period,1);S.dirty=false;render()}
   else if(d.save){saveEntry(S.sel,d.save)}
@@ -790,6 +848,7 @@ document.addEventListener("input",function(ev){var t=ev.target;
 document.addEventListener("change",function(ev){var t=ev.target;
   if(t.id==="viewas"){S.viewAs=t.value||null;S.sel=null;S.dirty=false;S.assign=null;render();return}
   if(t.dataset&&(t.dataset.k||t.dataset.tp)){S.pending=true}
+  if(gdFilter(t)){render();return}
   if(t.closest&&t.closest("#pform")&&(t.dataset.pd||t.dataset.ph!=null||/^pf-(start|days|hours)$/.test(t.id))){collectForm();render()}});
 document.addEventListener("focusout",function(ev){if(ev.target&&ev.target.id==="asg-q")return;setTimeout(function(){if(S.pending)render()},0)});
 function route(){var h=location.hash.replace("#","");if(/^[a-z0-9]{2,20}$/.test(h)&&h!==S.tab){S.want=h;S.tab=h;S.sel=null;S.assign=null;S.pedit=null;S.oedit=null}render()}

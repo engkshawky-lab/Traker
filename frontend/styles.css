@@ -259,3 +259,8 @@ a.btn{text-decoration:none;color:inherit;display:inline-block}a.btn.pri{color:va
 .ptabs{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px;border-bottom:1px solid var(--line)}
 .ptabs a{padding:6px 14px;border-radius:999px;text-decoration:none;color:var(--muted);font-weight:600;font-size:14px;background:var(--sunk)}
 .ptabs a[aria-current="page"]{background:var(--accent);color:#fff}
+/* deliverables tracker */
+section>.filters{padding:10px 16px;border-bottom:1px solid var(--line)}
+section>.filters select,section>.filters input{flex:1 1 180px;min-width:0}
+table.gd td.cmt{max-width:280px;white-space:pre-wrap;font-size:13px}
+table.gd td.mono,table.gd .t2.mono{white-space:nowrap}
