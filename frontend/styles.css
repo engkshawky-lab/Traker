@@ -301,3 +301,18 @@ table.rp input,table.rp select{width:100%;min-width:120px;box-sizing:border-box}
 .grade.unset input[type=range]{opacity:.45}.grade.unset output{font-weight:500;font-size:13px;color:var(--muted)}
 .ticks{display:flex;justify-content:space-between;font-size:10px;color:var(--muted);padding:0 4px;margin-right:76px;flex-basis:100%}
 .fk-a .ticks{order:3}
+
+/* Fill KPIs: org chart */
+.org{margin:14px 0 10px}
+.org-me{display:flex;gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:14px;width:max-content;max-width:100%;box-sizing:border-box;background:var(--accent-soft)}
+.org-me>div{display:grid;gap:2px;min-width:0}.org-me .btn{justify-self:start;margin-top:4px}
+.org-kids{list-style:none;margin:0;padding:14px 0 0 22px;border-left:2px solid var(--line);margin-left:26px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.on{position:relative;border:1px solid var(--line);border-radius:12px;background:var(--surface,#fff);min-width:0}
+.on>button,.on>div{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;border:0;background:none;padding:10px;font:inherit;color:inherit;border-radius:12px}
+.on>button{cursor:pointer}.on>button:hover{background:var(--sunk)}
+.on-t{display:grid;gap:3px;min-width:0}.on-t b{overflow:hidden;text-overflow:ellipsis}.on-t .chip{justify-self:start}
+.on.cur{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.on.on-final{border-color:var(--good)}.on.on-vac,.on.on-nodue{opacity:.6;border-style:dashed}
+.on-sub{font-size:12.5px;color:var(--muted);padding:0 10px 8px 58px}.on-sub summary{cursor:pointer}.on-sub .ok{color:var(--good)}.on-sub .bad{color:var(--bad)}
+.on-sub ul{margin:6px 0 0;padding-left:16px;display:grid;gap:4px}
+@media (max-width:700px){.org-kids{margin-left:10px;padding-left:12px;grid-template-columns:1fr}}

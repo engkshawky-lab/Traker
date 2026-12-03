@@ -736,10 +736,39 @@ function delivClick(t,d){
 
 
 /* ---------- Fill KPIs: a guided, one-person-at-a-time way for managers to enter results ---------- */
-function fillQueue(c){var direct=c.scope.filter(function(s){return !s.vacant&&s.id!==c.mine&&s.manager===c.mine&&canFill(c,s.id)});
-  var list=direct.length?direct:c.scope.filter(function(s){return !s.vacant&&canFill(c,s.id)&&s.id!==c.mine});
-  if(c.mine&&canFill(c,c.mine)&&!S.roster[c.mine].manager)list=[S.roster[c.mine]].concat(list);
-  return list.filter(function(s){return kpisOf(s).some(function(k){return isDue(k,S.period)})})}
+/* Who I fill KPIs for, from the organization chart: my direct reports, plus the direct reports of anyone
+   who delegated their approvals to me for today. The top seat also records its own results. */
+function delegFrom(c){if(!c.mine)return [];var today=iso(new Date());return Object.keys(S.delegations||{}).filter(function(f){var d=S.delegations[f]||{};return d.to===c.mine&&(d.start||"")<=today&&today<=(d.end||"9999")&&S.roster[f]})}
+function respSeats(c){var out=[],seen={};function add(s,via){if(s&&!seen[s.id]&&s.id!==c.mine){seen[s.id]=1;out.push({s:s,via:via})}}
+  if(!c.mine)return out;
+  var ord=seats().filter(function(s){return !s.vacant}).concat(seats().filter(function(s){return s.vacant}));
+  ord.forEach(function(s){if(s.manager===c.mine)add(s,"")});
+  delegFrom(c).forEach(function(f){ord.forEach(function(s){if(s.manager===f)add(s,f)})});
+  return out}
+function hasDue(s){return kpisOf(s).some(function(k){return isDue(k,S.period)})}
+function fillQueue(c){var list=respSeats(c).map(function(x){return x.s}).filter(function(s){return !s.vacant&&canFill(c,s.id)&&hasDue(s)});
+  if(c.mine&&canFill(c,c.mine)&&!S.roster[c.mine].manager&&hasDue(S.roster[c.mine]))list=[S.roster[c.mine]].concat(list);
+  return list}
+/* a small summary of a team leader's own team: who they fill for, and how far they got */
+function subTeam(s){var kids=seats().filter(function(x){return x.manager===s.id&&!x.vacant&&hasDue(x)});if(!kids.length)return null;
+  var n={final:0,draft:0,none:0};kids.forEach(function(k){var st=statusOf(k.id,S.period);n[st==="final"?"final":st==="draft"?"draft":"none"]++});return {kids:kids,n:n}}
+function orgPanel(c,q){
+  var me=c.mine&&S.roster[c.mine],resp=respSeats(c),qi={};q.forEach(function(s){qi[s.id]=1});
+  function node(s,via){var st=statusOf(s.id,S.period),due=hasDue(s),click=qi[s.id],sub=s.vacant?null:subTeam(s);
+    var cls="on-"+(s.vacant?"vac":!due?"nodue":st==="final"?"final":st==="draft"?"draft":"none")+(s.id===S.fq?" cur":"");
+    var badge=s.vacant?'<span class="chip">Vacant</span>':!due?'<span class="chip">Nothing due</span>':statChip(st);
+    var inner='<span class="av '+(st==="final"&&due?"good":st==="draft"?"warn":"")+'">'+(s.vacant?"–":st==="final"&&due?"✓":esc(initials(s.name)))+'</span><span class="on-t"><b>'+esc(s.vacant?"Vacant seat":s.name)+'</b><span class="t2">'+esc(s.title)+'</span>'+badge+(via?'<span class="t2">for '+esc(S.roster[via].name)+' (delegated)</span>':"")+'</span>';
+    var h='<li class="on '+cls+'">'+(click?'<button type="button" data-fq="'+esc(s.id)+'">'+inner+'</button>':'<div>'+inner+'</div>');
+    if(sub)h+='<details class="on-sub"><summary>Fills for '+sub.kids.length+' · <span class="ok">'+sub.n.final+' final</span>'+(sub.n.draft?' · '+sub.n.draft+' draft':"")+(sub.n.none?' · <span class="bad">'+sub.n.none+' not started</span>':"")+'</summary><ul>'+sub.kids.map(function(k){return '<li>'+esc(k.name)+' '+statChip(statusOf(k.id,S.period))+'</li>'}).join("")+'</ul></details>';
+    return h+'</li>'}
+  var fin=q.filter(function(s){return statusOf(s.id,S.period)==="final"}).length,pct=q.length?Math.round(fin/q.length*100):0;
+  var h='<section class="sheet fillhead"><h2>Fill KPIs · '+esc(plabel(S.period))+'<span class="sp"></span><span class="hint0">'+fin+' of '+q.length+' done</span></h2><div class="pad"><div class="gauge '+(pct>=100?"good":"acc")+'"><i style="width:'+pct+'%"></i></div>';
+  h+='<div class="org">';
+  if(me)h+='<div class="org-me"><span class="av big">'+esc(initials(me.name))+'</span><div><b>'+esc(me.name)+'</b><span class="t2">'+esc(me.title)+' · '+esc(me.team)+'</span>'
+    +(qi[me.id]?'<button class="btn sm" data-fq="'+esc(me.id)+'">Record my own results</button>':"")+'</div></div>';
+  h+=resp.length?'<ul class="org-kids">'+resp.map(function(x){return node(x.s,x.via)}).join("")+'</ul>':'<p class="hint0">Nobody reports to you on the organization chart, so there are no KPIs for you to fill. If that is wrong, ask HR to correct the reporting line under Setup and organisation.</p>';
+  h+='</div><p class="hint0">You fill the KPIs of the people who report <b>directly</b> to you on the organization chart. Each team leader below you fills their own team’s KPIs; open “Fills for …” to see how far they are. Your typing is saved as a draft automatically, and nobody sees the result until you press Finalise.</p></div></section>';
+  return h}
 function initials(n){return String(n||"").replace(/^(Eng\.|Dr\.|Arch\.)\s*/,"").split(/\s+/).slice(0,2).map(function(x){return x.charAt(0)}).join("").toUpperCase()}
 function suggest(seat,k){var out=[],prev=entryOf(seat.id,shift(S.period,-1)),pv=prev&&prev.vals&&prev.vals[k.k];
   var n=String(k.name||"").toLowerCase(),s;
@@ -750,12 +779,9 @@ function suggest(seat,k){var out=[],prev=entryOf(seat.id,shift(S.period,-1)),pv=
 function viewFill(c){
   if(!S.fillInit){S.fillInit=true;if(new Date().getDate()<=10&&S.period===curPeriod()&&shift(S.period,-1)>=FIRST)S.period=shift(S.period,-1)}
   var q=fillQueue(c);
-  if(!q.length)return '<section class="sheet"><h2>Fill KPIs · '+esc(plabel(S.period))+'</h2><div class="empty">Nobody has KPIs for you to fill in '+esc(plabel(S.period))+'. Use the arrows at the top to change the month.</div></section>';
+  if(!q.length)return orgPanel(c,q)+(respSeats(c).length?'<section class="sheet"><div class="empty">No KPIs are due for your direct reports in '+esc(plabel(S.period))+'. Use the arrows at the top to change the month.</div></section>':"");
   if(!S.fq||!q.some(function(s){return s.id===S.fq})){var first=q.filter(function(s){return statusOf(s.id,S.period)!=="final"})[0]||q[0];S.fq=first.id}
-  var fin=q.filter(function(s){return statusOf(s.id,S.period)==="final"}).length,pct=Math.round(fin/q.length*100);
-  var h='<section class="sheet fillhead"><h2>Fill KPIs · '+esc(plabel(S.period))+'<span class="sp"></span><span class="hint0">'+fin+' of '+q.length+' people done</span></h2><div class="pad"><div class="gauge '+(pct>=100?"good":"acc")+'"><i style="width:'+pct+'%"></i></div>'
-    +'<div class="people">'+q.map(function(s){var st=statusOf(s.id,S.period);return '<button class="pp'+(s.id===S.fq?" on":"")+'" data-fq="'+esc(s.id)+'" title="'+esc(s.name+" — "+(STAT[st]||STAT.none)[0])+'"><span class="av '+(st==="final"?"good":st==="draft"?"warn":"")+'">'+(st==="final"?"✓":esc(initials(s.name)))+'</span><span class="pn">'+esc(s.name.replace(/^(Eng\.|Dr\.|Arch\.)\s*/,"").split(" ")[0])+'</span></button>'}).join("")+'</div>'
-    +'<p class="hint0">Results are for <b>'+esc(plabel(S.period))+'</b>; due by the 5th of the next month. Your typing is saved as a draft automatically; nobody sees the result until you press Finalise.</p></div></section>';
+  var h=orgPanel(c,q);
   var s=S.roster[S.fq],st=statusOf(s.id,S.period),e=entryOf(s.id,S.period),editable=st!=="final",key=s.id+"|"+S.period;
   if(S.draftKey!==key||!S.dirty){S.draft=clone(e&&e.vals);S.draftKey=key;S.dirty=false}
   var vals=editable?S.draft:((e&&e.vals)||{}),sc=score(s,vals,S.period),due=kpisOf(s).filter(function(k){return isDue(k,S.period)}),
