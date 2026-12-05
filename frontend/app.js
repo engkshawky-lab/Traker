@@ -19,6 +19,10 @@ var S={db:null,user:null,ready:false,me:{id:null,isOwner:false,canEdit:false,nam
 /* ---------- model ---------- */
 function seats(){return Object.keys(S.roster).map(function(k){return S.roster[k]}).sort(function(a,b){return (a.order||0)-(b.order||0)})}
 function kpisOf(seat){var c=seat&&S.cards[seat.card];return (c&&c.kpis)||[]}
+/* Who reviews a seat: its line manager on the organization chart; while that seat is vacant, the person above it covers
+   (as the job-card register says, e.g. Academy Manager vacant: the CEO; Senior IT Engineer vacant: the COO). */
+function lineMgr(s){var m=s&&s.manager&&S.roster[s.manager],n=0;while(m&&m.vacant&&m.manager&&n++<10)m=S.roster[m.manager];return m||null}
+function reportsOf(id){return seats().filter(function(s){var m=lineMgr(s);return m&&m.id===id&&s.id!==id})}
 function descendants(id){var out=[],all=seats();(function walk(pid){all.forEach(function(s){if(s.manager===pid){out.push(s);walk(s.id)}})})(id);return out}
 function uidOfSeat(id){for(var u in S.links){if(S.links[u]&&S.links[u].seat===id)return u}return null}
 function docOf(id){var u=uidOfSeat(id);return (u&&S.entries[u])||S.staged[id]||null}
@@ -228,9 +232,25 @@ function kpiAverages(list){
   return '<section class="sheet"><h2>KPI averages · '+esc(plabel(S.period))+'</h2><div class="scroll"><table><thead><tr><th>KPI</th><th>Target</th><th class="num">Average actual</th><th class="num">Filled</th><th class="num">On target</th></tr></thead><tbody>'+order.map(function(key){var x=m[key];
     return '<tr><td>'+esc(x.k.name)+'</td><td class="mono">'+tgt(x.k)+'</td><td class="num">'+(x.n?(Math.round(x.sum/x.n*10)/10)+" "+esc(x.k.unit||""):"—")+'</td><td class="num">'+x.n+' / '+x.of+'</td><td class="num">'+(x.k.op&&x.k.op!=="base"?x.met:"—")+'</td></tr>'}).join("")+'</tbody></table></div></section>'}
 
+/* ---------- My team: the organization chart below me, with each person's job card and KPI status ---------- */
+function orgRows(c){var rows=[],top=c.seatId&&S.roster[c.seatId];
+  function walk(id,lvl){seats().filter(function(s){return s.manager===id}).sort(function(a,b){return (a.vacant?1:0)-(b.vacant?1:0)||(a.order||0)-(b.order||0)}).forEach(function(s){rows.push({s:s,lvl:lvl});walk(s.id,lvl+1)})}
+  if(top)walk(top.id,0);else seats().filter(function(s){return !s.manager}).forEach(function(s){rows.push({s:s,lvl:0});walk(s.id,1)});
+  var seen={};rows.forEach(function(r){seen[r.s.id]=1});
+  /* seats with no line manager in the tracker (e.g. reviewed by the shared Finance team) */
+  if(c.eff==="management")seats().forEach(function(s){if(!seen[s.id]&&s.id!==c.seatId){rows.push({s:s,lvl:0,outside:true});seen[s.id]=1;(function w2(pid,l){seats().filter(function(k){return k.manager===pid}).forEach(function(k){if(!seen[k.id]){rows.push({s:k,lvl:l});seen[k.id]=1;w2(k.id,l+1)}})})(s.id,1)}});
+  return rows}
+function teamTree(c){var rows=orgRows(c);if(!rows.length)return '<div class="empty">Nobody reports into this view on the organization chart.</div>';
+  return '<div class="scroll"><table class="otree"><thead><tr><th>Person and job card</th><th>Unit</th><th>KPIs filled by</th><th>Status</th><th>KPIs due</th><th>Attainment</th><th></th></tr></thead><tbody>'+rows.map(function(r){var s=r.s,m=lineMgr(s),st=statusOf(s.id,S.period),e=entryOf(s.id,S.period),due=kpisOf(s).filter(function(k){return isDue(k,S.period)}),
+      done=e?due.filter(function(k){var v=e.vals&&e.vals[k.k];return v&&v.a!=null}).length:0,sc=e?score(s,e.vals,S.period):null,cover=m&&s.manager&&s.manager!==m.id;
+    var who=r.outside&&!m?'<span class="t2">Outside the tracker'+(/finance/i.test(s.team||"")?" (Finance Section Head)":"")+'</span>':m?esc(m.id===c.mine?"You":m.name)+(cover?'<span class="t2">covers the vacant '+esc(S.roster[s.manager].title)+'</span>':""):'<span class="t2">Board</span>';
+    var btn=s.vacant?"":'<button class="btn sm'+(st!=="final"&&canFill(c,s.id)?" pri":"")+'" data-open="'+esc(s.id)+'">'+(st!=="final"&&canFill(c,s.id)?"Fill KPIs":"Open")+'</button>';
+    if(s.vacant&&seats().some(function(k){return k.manager===s.id})){var cv=lineMgr(s);who='<span class="t2">Vacant — '+esc(cv?(cv.id===c.mine?"you cover":cv.name+" covers"):"")+' its team</span>'}
+    return '<tr class="'+(s.vacant?"vac":"")+(S.sel===s.id?" sel":"")+'"><td><div class="ot-n" style="padding-left:'+(r.lvl*22)+'px">'+(r.lvl?'<span class="ot-l" aria-hidden="true">└</span>':"")+'<div><b>'+esc(s.vacant?"Vacant seat":s.name)+'</b><span class="t2"><span class="mono">'+esc(s.cardId||"")+'</span> · <span class="mono">'+esc(s.grade||"")+'</span> · '+esc(s.title)+'</span></div></div></td><td>'+esc(s.team||"")+'</td><td>'+who+'</td>'
+      +'<td>'+(s.vacant?'<span class="chip">Vacant</span>':statChip(st))+'</td><td class="num">'+(s.vacant?"":done+" / "+due.length)+'</td><td>'+(s.vacant?"":meter(sc))+'</td><td>'+btn+'</td></tr>'}).join("")+'</tbody></table></div>'}
 function viewTeam(c){
   var list=c.eff==="management"?descendants(c.seatId):c.scope;
-  return requests(c)+'<section class="sheet"><h2>My team · '+esc(plabel(S.period))+'</h2>'+tiles(list)+peopleTable(list,c)+'</section>'+detail(c)+kpiAverages(list)}
+  return requests(c)+'<section class="sheet"><h2>My team · '+esc(plabel(S.period))+'<span class="sp"></span><span class="hint0">from the organization chart and job cards</span></h2>'+tiles(list)+teamTree(c)+'<p class="pad hint0">Each person’s KPIs are filled by their line manager on the organization chart. While a manager’s seat is vacant, the person above it covers, as the job-card register says.</p></section>'+detail(c)+kpiAverages(list)}
 
 function viewCompany(c){
   var all=seats(),teams=[];all.forEach(function(s){if(teams.indexOf(s.team)<0)teams.push(s.team)});
@@ -760,22 +780,22 @@ function delegFrom(c){if(!c.mine)return [];var today=iso(new Date());return Obje
 function respSeats(c){var out=[],seen={};function add(s,via){if(s&&!seen[s.id]&&s.id!==c.mine){seen[s.id]=1;out.push({s:s,via:via})}}
   if(!c.mine)return out;
   var ord=seats().filter(function(s){return !s.vacant}).concat(seats().filter(function(s){return s.vacant}));
-  ord.forEach(function(s){if(s.manager===c.mine)add(s,"")});
-  delegFrom(c).forEach(function(f){ord.forEach(function(s){if(s.manager===f)add(s,f)})});
+  ord.forEach(function(s){var m=lineMgr(s);if(m&&m.id===c.mine)add(s,"")});
+  delegFrom(c).forEach(function(f){ord.forEach(function(s){var m=lineMgr(s);if(m&&m.id===f)add(s,f)})});
   return out}
 function hasDue(s){return kpisOf(s).some(function(k){return isDue(k,S.period)})}
 function fillQueue(c){var list=respSeats(c).map(function(x){return x.s}).filter(function(s){return !s.vacant&&canFill(c,s.id)&&hasDue(s)});
   if(c.mine&&canFill(c,c.mine)&&!S.roster[c.mine].manager&&hasDue(S.roster[c.mine]))list=[S.roster[c.mine]].concat(list);
   return list}
 /* a small summary of a team leader's own team: who they fill for, and how far they got */
-function subTeam(s){var kids=seats().filter(function(x){return x.manager===s.id&&!x.vacant&&hasDue(x)});if(!kids.length)return null;
+function subTeam(s){var kids=reportsOf(s.id).filter(function(x){return !x.vacant&&hasDue(x)});if(!kids.length)return null;
   var n={final:0,draft:0,none:0};kids.forEach(function(k){var st=statusOf(k.id,S.period);n[st==="final"?"final":st==="draft"?"draft":"none"]++});return {kids:kids,n:n}}
 function orgPanel(c,q){
   var me=c.mine&&S.roster[c.mine],resp=respSeats(c),qi={};q.forEach(function(s){qi[s.id]=1});
   function node(s,via){var st=statusOf(s.id,S.period),due=hasDue(s),click=qi[s.id],sub=s.vacant?null:subTeam(s);
     var cls="on-"+(s.vacant?"vac":!due?"nodue":st==="final"?"final":st==="draft"?"draft":"none")+(s.id===S.fq?" cur":"");
     var badge=s.vacant?'<span class="chip">Vacant</span>':!due?'<span class="chip">Nothing due</span>':statChip(st);
-    var inner='<span class="av '+(st==="final"&&due?"good":st==="draft"?"warn":"")+'">'+(s.vacant?"–":st==="final"&&due?"✓":esc(initials(s.name)))+'</span><span class="on-t"><b>'+esc(s.vacant?"Vacant seat":s.name)+'</b><span class="t2">'+esc(s.title)+'</span>'+badge+(via?'<span class="t2">for '+esc(S.roster[via].name)+' (delegated)</span>':"")+'</span>';
+    var inner='<span class="av '+(st==="final"&&due?"good":st==="draft"?"warn":"")+'">'+(s.vacant?"–":st==="final"&&due?"✓":esc(initials(s.name)))+'</span><span class="on-t"><b>'+esc(s.vacant?"Vacant seat":s.name)+'</b><span class="t2">'+esc(s.title)+'</span>'+badge+(via?'<span class="t2">for '+esc(S.roster[via].name)+' (delegated)</span>':s.manager&&s.manager!==c.mine&&S.roster[s.manager]&&S.roster[s.manager].vacant?'<span class="t2">you cover: '+esc(S.roster[s.manager].title)+' is vacant</span>':"")+'</span>';
     var h='<li class="on '+cls+'">'+(click?'<button type="button" data-fq="'+esc(s.id)+'">'+inner+'</button>':'<div>'+inner+'</div>');
     if(sub)h+='<details class="on-sub"><summary>Fills for '+sub.kids.length+' · <span class="ok">'+sub.n.final+' final</span>'+(sub.n.draft?' · '+sub.n.draft+' draft':"")+(sub.n.none?' · <span class="bad">'+sub.n.none+' not started</span>':"")+'</summary><ul>'+sub.kids.map(function(k){return '<li>'+esc(k.name)+' '+statChip(statusOf(k.id,S.period))+'</li>'}).join("")+'</ul></details>';
     return h+'</li>'}
@@ -976,6 +996,6 @@ function boot(){
   }).catch(function(){S.ready=true;render()});
 }
 window.TRrender=render;window.TRstate=S;
-window.TRapp={projAlerts:projAlerts,alertText:alertText,readAlerts:readAlerts,markAlerts:markAlerts,needsJust:needsJust,esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,statusOf:statusOf,isBad:isBad,MON:MON};
+window.TRapp={reportsOf:reportsOf,lineMgr:lineMgr,projAlerts:projAlerts,alertText:alertText,readAlerts:readAlerts,markAlerts:markAlerts,needsJust:needsJust,esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,statusOf:statusOf,isBad:isBad,MON:MON};
 boot();
 })();

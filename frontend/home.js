@@ -117,7 +117,7 @@
         ((S.leave[s.id] || {}).requests || []).forEach(function (r) { var dd = ((S.leaveapp[s.id] || {}).items || {})[r.id]; if (!dd) leave++; });
       });
       /* KPIs are filled by each person's direct manager, so count only direct reports here */
-      team.forEach(function (s) { if (s.manager === c.seatId && A.statusOf(s.id, prev) !== "final") unfilled++; });
+      A.reportsOf(c.seatId).forEach(function (s) { if (!s.vacant && A.statusOf(s.id, prev) !== "final") unfilled++; });
       if (wait) out.push(["check", wait + " timesheet" + (wait > 1 ? "s are" : " is") + " waiting for your approval.", "hours", "warn"]);
       if (ot) out.push(["clock", ot + " overtime request" + (ot > 1 ? "s" : "") + " to decide.", "hours", "warn"]);
       if (leave) out.push(["sun", leave + " leave request" + (leave > 1 ? "s" : "") + " to decide.", "teamreq", "warn"]);

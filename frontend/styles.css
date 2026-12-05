@@ -326,3 +326,7 @@ table.rp input,table.rp select{width:100%;min-width:120px;box-sizing:border-box}
 .p-num{--pc:#1f2a6b}.p-cus{--pc:#e8a412;--pt:#1b1b1b}.p-pro{--pc:#2f45c9}.p-lea{--pc:#127567}
 .bands{display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-top:1px solid var(--line)}.bands .hint0{flex:1 1 300px}
 .pil td:nth-child(2),.pil td:nth-child(3){white-space:nowrap}.pil td,.pil th{padding-inline:8px}
+
+/* My team: reporting tree */
+.ot-n{display:flex;gap:6px;align-items:flex-start}.ot-l{color:var(--muted);font-family:var(--mono,monospace);margin-top:1px}
+table.otree tr.vac b{color:var(--muted);font-weight:500}
