@@ -63,7 +63,7 @@
   /* ---------- sign-in ---------- */
   function showGate(html) { $("#gate").innerHTML = html; $("#gate").hidden = false; $("#shell").hidden = true; }
   function loginForm(msg) {
-    showGate('<form class="sheet gatebox" id="login-form"><div class="gatehead"><span class="logo" aria-hidden="true">FO</span><div><b>Welcome to First Option</b><span>Sign in to see your KPIs, timesheet and projects</span></div></div><div class="pad">' + (msg ? '<div class="note bad" style="margin:0 0 12px">' + esc(msg) + '</div>' : '')
+    showGate('<form class="sheet gatebox" id="login-form"><div class="gatehead"><span class="logo" aria-hidden="true">WV</span><div><b>Welcome to WIDEVUES</b><span>Sign in to see your KPIs, timesheet and projects</span></div></div><div class="pad">' + (msg ? '<div class="note bad" style="margin:0 0 12px">' + esc(msg) + '</div>' : '')
       + '<label class="f"><span class="lbl">Email</span><input type="email" id="li-email" autocomplete="username" required></label>'
       + '<label class="f" style="margin-top:10px"><span class="lbl">Password</span><input type="password" id="li-pw" autocomplete="current-password" required></label>'
       + '<button class="btn pri" style="margin-top:14px;width:100%">Sign in</button><p class="gatehint">Accounts are created by HR or an administrator.</p></div></form>');

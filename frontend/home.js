@@ -84,7 +84,7 @@
     "Read the comments on your last package. Each one is a free lesson.",
     "Leave the model better than you found it.",
     "A short daily update keeps everyone moving in the same direction.",
-    "Your effort today is tomorrow's reputation for First Option.",
+    "Your effort today is tomorrow's reputation for WIDEVUES.",
     "Simple solutions are usually the strongest ones.",
     "Respect deadlines, and respect the people who depend on them.",
     "Curiosity builds engineers. Keep asking why.",
