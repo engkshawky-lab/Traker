@@ -140,10 +140,13 @@ def _vo_decided(old, new):
 
 
 def _manages(user, doc_id, ctx, own_ok=False):
+    if user.role in ("admin", "executive") and user.seat and doc_id == user.seat:
+        # only the top seat (nobody above it in the organization chart) records its own KPI results
+        return own_ok and not (ctx["roster"].get(user.seat) or {}).get("manager")
     if user.role == "admin":
         return True
     if user.role == "executive":
-        return own_ok or doc_id != user.seat
+        return True
     return doc_id != user.seat and doc_id in scope(user, ctx)
 
 

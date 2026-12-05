@@ -227,3 +227,15 @@ def test_variation_orders_and_justifications():
     assert put(leader, "projlog", "p2", {"justifications": [j1]}).status_code == 200
     assert put(leader, "projlog", "p2", {"justifications": []}).status_code == 403
     assert "p2" in eng.get("/api/state").json()["data"]["projlog"]
+
+
+def test_only_the_top_seat_records_its_own_kpis():
+    from types import SimpleNamespace
+    from app import perms
+    ctx = {"roster": {"ceo": {"manager": None}, "coo": {"manager": "ceo"}, "x": {"manager": "coo"}}, "delegations": {}}
+    ceo = SimpleNamespace(role="admin", seat="ceo")
+    coo = SimpleNamespace(role="executive", seat="coo")
+    assert perms._manages(ceo, "ceo", ctx, own_ok=True)
+    assert not perms._manages(coo, "coo", ctx, own_ok=True)  # the COO's KPIs are filled by the CEO
+    assert perms._manages(coo, "x", ctx, own_ok=True)
+    assert perms._manages(ceo, "coo", ctx)

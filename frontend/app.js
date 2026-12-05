@@ -66,7 +66,7 @@ function ctx(){
   return {seatId:seatId,seat:seat,mine:mine,claim:claim,preview:preview,role:role,eff:eff,scope:scope,needsEditor:!!role&&role!=="user"&&!elevated};
 }
 function inScope(c,id){return c.scope.some(function(x){return x.id===id})}
-function canFill(c,id){return !c.preview&&!!S.db&&S.me.canEdit&&inScope(c,id)&&!S.roster[id].vacant&&(id!==c.mine||S.me.role==="admin"||S.me.role==="executive")}
+function canFill(c,id){return !c.preview&&!!S.db&&S.me.canEdit&&inScope(c,id)&&!S.roster[id].vacant&&(id!==c.mine||((S.me.role==="admin"||S.me.role==="executive")&&!S.roster[id].manager))}
 function pendingClaims(c){var out=[];for(var u in S.claims){var cl=S.claims[u];if(!cl||S.links[u]||!S.roster[cl.seat])continue;
   if(S.me.isOwner||c.eff==="management"||inScope(c,cl.seat))out.push({uid:u,seat:cl.seat})}return out}
 
