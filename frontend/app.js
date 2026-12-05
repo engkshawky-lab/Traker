@@ -565,9 +565,9 @@ function projForm(c){
     if(seniors.length)h+='<div class="full"><span class="lbl">Seniors</span><div class="cks">'+seniors.map(function(s){return '<label class="ck"><input type="checkbox" data-pm="'+esc(s.id)+'"'+((p.members||[]).indexOf(s.id)>=0?" checked":"")+'>'+esc(s.name)+' <span class="t2" style="display:inline">'+esc(s.team)+'</span></label>'}).join("")+'</div></div>';
     h+='<div class="full"><span class="lbl">Juniors and mid-level engineers</span><div class="addrow"><select id="pf-jr" aria-label="Add an engineer"><option value="">Choose an engineer to add…</option>'+free.map(function(s){return '<option value="'+esc(s.id)+'">'+esc(s.name)+' — '+esc(s.title)+'</option>'}).join("")+'</select><button class="btn sm" data-jradd="1">Add</button></div><div class="chips">'+chosen.map(function(s){return '<span class="chip pick">'+esc(s.name)+' <button type="button" data-jrrem="'+esc(s.id)+'" aria-label="Remove '+esc(s.name)+'">×</button></span>'}).join("")+'</div></div>';
   }
-  h+='</div>'+sec("4 · Deliverables")+'<div class="scroll"><table><thead><tr><th>Deliverable / drawing</th><th>Department</th><th>Due date</th><th></th></tr></thead><tbody>'
-   +(p.deliverables||[]).map(function(d,i){return '<tr><td><input class="rowin" type="text" maxlength="140" data-di="'+i+'" data-df="name" value="'+esc(d.name||"")+'" aria-label="Deliverable name"></td><td><select data-di="'+i+'" data-df="dept" aria-label="Department">'+[""].concat(dep.length?dep:tn).map(function(o){return '<option'+(o===(d.dept||"")?" selected":"")+'>'+esc(o)+'</option>'}).join("")+'</select></td><td><input type="date" data-di="'+i+'" data-df="due" value="'+esc(d.due||"")+'" aria-label="Due date"></td><td><button class="btn sm" data-prem="deliverables" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
-   +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="deliverables">Add deliverable</button> <span class="hint0">Issue dates and review codes are recorded later in the project’s Deliverable tracker tab.</span></div>'+importBox("pf");
+  h+='</div>'+sec("4 · Deliverables")+'<div class="scroll"><table><thead><tr><th>Deliverable / drawing</th><th>Department</th><th>Due date</th><th>Duration (working days)</th><th>Hours</th><th></th></tr></thead><tbody>'
+   +(p.deliverables||[]).map(function(d,i){return '<tr><td><input class="rowin" type="text" maxlength="140" data-di="'+i+'" data-df="name" value="'+esc(d.name||"")+'" aria-label="Deliverable name"></td><td><select data-di="'+i+'" data-df="dept" aria-label="Department">'+[""].concat(dep.length?dep:tn).map(function(o){return '<option'+(o===(d.dept||"")?" selected":"")+'>'+esc(o)+'</option>'}).join("")+'</select></td><td><input type="date" data-di="'+i+'" data-df="due" value="'+esc(d.due||"")+'" aria-label="Due date"></td><td><input type="number" min="1" step="1" class="num6" data-di="'+i+'" data-df="days" placeholder="auto" value="'+esc(d.days||"")+'" aria-label="Duration in working days"></td><td><input type="number" min="0" step="1" class="num6" data-di="'+i+'" data-df="hours" placeholder="auto" value="'+esc(d.hours||"")+'" aria-label="Hours"></td><td><button class="btn sm" data-prem="deliverables" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
+   +'</tbody></table></div><div class="pad"><button class="btn sm" data-padd="deliverables">Add deliverable</button> <span class="hint0">Duration and hours are optional: left on “auto”, each deliverable is worked on from the previous due date, with an equal share of the department’s hours. They drive the Year plan. Issue dates and review codes are recorded later in the Deliverable tracker.</span></div>'+importBox("pf");
   return h+'<div class="actions"><button class="btn pri" data-psave="1">Save project</button><button class="btn" data-pcancel="1">Cancel</button></div></section>'}
 
 function collectForm(){var p=S.pedit,f=$("#pform");if(!p||!f)return;
@@ -589,7 +589,7 @@ function saveProject(){var c=ctx();collectForm();var p=S.pedit;if(!p)return;
   var today=iso(new Date()),dh={};(p.depts||[]).forEach(function(d){dh[d]=+((p.deptHours||{})[d])||0});
   var doc={id:p.id,name:p.name,code:p.code||"",number:p.number||"",client:p.client||"",scope:p.scope||"",start:p.start,days:+p.days,end:finishOf(p.start,p.days),
     depts:p.depts||[],hours:+p.hours,deptHours:dh,pm:p.pm||"",status:p.status==="closed"?"closed":"active",members:p.members||[],vos:p.vos||[],
-    deliverables:(p.deliverables||[]).filter(function(d){return String(d.name||"").trim()}).map(function(d){return {name:d.name.trim(),dept:d.dept||"",due:d.due||"",status:d.status||"Planned",issued:d.issued||"",rev:d.rev||"",code:d.code||"",codeDate:d.codeDate||"",comments:d.comments||"",action:d.action||""}}),
+    deliverables:(p.deliverables||[]).filter(function(d){return String(d.name||"").trim()}).map(function(d){return {name:d.name.trim(),dept:d.dept||"",due:d.due||"",status:d.status||"Planned",issued:d.issued||"",rev:d.rev||"",code:d.code||"",codeDate:d.codeDate||"",comments:d.comments||"",action:d.action||"",start:d.start||"",days:+d.days>0?Math.round(+d.days):"",hours:+d.hours>0?Math.round(+d.hours):""}}),
     issues:(p.issues||[]).filter(function(x){return String(x.note||"").trim()}).map(function(x){return {date:x.date||today,note:x.note.trim()}}),
     updatedBy:S.me.id,updatedAt:new Date().toISOString()};
   S.pedit=null;S.psel=doc.id;
@@ -651,14 +651,14 @@ function sheetDeliverables(rows){
   var hi=-1,col={};
   for(var i=0;i<Math.min(rows.length,15)&&hi<0;i++){var r=(rows[i]||[]).map(function(x){return String(x==null?"":x).trim().toLowerCase()});
     r.forEach(function(x,j){if(col.name==null&&/deliverable|drawing|title|^name|document/.test(x))col.name=j;else if(col.dept==null&&/department|discipline|dept/.test(x))col.dept=j;
-      else if(col.codeDate==null&&/code date|review date/.test(x))col.codeDate=j;else if(col.due==null&&/due|planned|target/.test(x))col.due=j;else if(col.issued==null&&/issue|sent|submi/.test(x))col.issued=j;
+      else if(col.codeDate==null&&/code date|review date/.test(x))col.codeDate=j;else if(col.days==null&&/duration|days/.test(x))col.days=j;else if(col.hours==null&&/hour|man-?h/.test(x))col.hours=j;else if(col.start==null&&/start/.test(x))col.start=j;else if(col.due==null&&/due|planned|target/.test(x))col.due=j;else if(col.issued==null&&/issue|sent|submi/.test(x))col.issued=j;
       else if(col.comments==null&&/comment|remark/.test(x))col.comments=j;else if(col.action==null&&/action/.test(x))col.action=j;else if(col.rev==null&&/^rev/.test(x))col.rev=j;else if(col.code==null&&/code|status code/.test(x))col.code=j;else if(col.status==null&&/status/.test(x))col.status=j});
     if(col.name!=null&&(col.dept!=null||col.due!=null))hi=i;else col={}}
   if(hi<0)return null;
   var out=[];rows.slice(hi+1).forEach(function(r){r=r||[];var name=String(r[col.name]==null?"":r[col.name]).trim();if(!name)return;
     var g=function(k){return col[k]==null?"":String(r[col[k]]==null?"":r[col[k]]).trim()};
     var code=CODES.filter(function(c){return c.toLowerCase()===g("code").toLowerCase()})[0]||"",issued=xDate(g("issued")),st=["Planned","In progress","Issued"].filter(function(s){return s.toLowerCase()===g("status").toLowerCase()})[0]||(issued?"Issued":"Planned");
-    out.push({name:name.slice(0,140),dept:xDept(g("dept")),due:xDate(g("due")),status:st,issued:st==="Issued"?issued:"",rev:g("rev").slice(0,10),code:code,codeDate:code?(xDate(g("codeDate"))||iso(new Date())):"",comments:g("comments").slice(0,1500),action:ACTIONS.filter(function(x){return x.toLowerCase()===g("action").toLowerCase()})[0]||ACTION_OF[code]||""})});
+    out.push({name:name.slice(0,140),dept:xDept(g("dept")),due:xDate(g("due")),status:st,issued:st==="Issued"?issued:"",rev:g("rev").slice(0,10),code:code,codeDate:code?(xDate(g("codeDate"))||iso(new Date())):"",comments:g("comments").slice(0,1500),action:ACTIONS.filter(function(x){return x.toLowerCase()===g("action").toLowerCase()})[0]||ACTION_OF[code]||"",start:xDate(g("start")),days:+g("days")>0?Math.round(+g("days")):"",hours:+g("hours")>0?Math.round(+g("hours")):""})});
   return out}
 function importDeliverables(k){var inp=$("#dimp-"+k),f=inp&&inp.files&&inp.files[0];if(!f){toast("Choose the Excel or CSV file first.");return}
   if(!window.PAYX||!window.PAYX.readSheet){toast("The sheet reader is not available.");return}
@@ -670,7 +670,7 @@ function importDeliverables(k){var inp=$("#dimp-"+k),f=inp&&inp.files&&inp.files
     if(k==="pf"){collectForm();S.pedit.deliverables=(S.pedit.deliverables||[]).filter(function(d){return String(d.name||"").trim()}).concat(list);render();toast(msg+" Save the project to keep them.");return}
     var pr=S.psel&&S.projects[S.psel];if(!pr)return;saveDeliv(pr,function(a){list.forEach(function(d){a.push(d)})},msg)})
   .catch(function(){toast("Could not read that file. Save it as .xlsx or .csv and try again.")})}
-function delivTemplate(){if(window.MODX&&window.MODX.csv)window.MODX.csv("deliverables-template.csv",["Deliverable","Department","Due date","Status","Sent date","Revision","Review code","Code date","Comments","Review action"],[["A-101 Ground floor plan","Architecture","2027-02-15","Planned","","","","","",""],["S-201 Slab reinforcement","Structural","2027-03-01","Issued","2027-02-27","R00","B","2027-03-05","Update the rebar notes","Proceed with comments"]])}
+function delivTemplate(){if(window.MODX&&window.MODX.csv)window.MODX.csv("deliverables-template.csv",["Deliverable","Department","Start date","Duration (days)","Hours","Due date","Status","Sent date","Revision","Review code","Code date","Comments","Review action"],[["A-101 Ground floor plan","Architecture","","10","160","2027-02-15","Planned","","","","","",""],["S-201 Slab reinforcement","Structural","","","","2027-03-01","Issued","2027-02-27","R00","B","2027-03-05","Update the rebar notes","Proceed with comments"]])}
 function projClick(t,d){
   if(d.dimp){importDeliverables(d.dimp);return true}
   if(d.dtpl){delivTemplate();return true}
@@ -866,9 +866,24 @@ function fillClick(t,d){if(S.tab!=="fill")return false;
 var HPD=8;/* working hours per engineer per day, Sunday to Thursday */
 function workdays(from,to){if(!from||!to||to<from)return 0;var n=0,d=new Date(from+"T00:00:00"),e=new Date(to+"T00:00:00");while(d<=e){if(WEEKEND.indexOf(d.getDay())<0)n++;d.setDate(d.getDate()+1)}return n}
 function monthSpan(y,m){var f=y+"-"+String(m+1).padStart(2,"0")+"-01",l=iso(new Date(y,m+1,0));return [f,l]}
-/* the department's hours, spread evenly over the project's working days; engineers needed = hours that month / one engineer's hours that month */
-function loadOf(pr,dept,y,m){var st=pr.start,en=pr.end||finishOf(pr.start,pr.days);if(!st||!en)return null;var sp=monthSpan(y,m),a=st>sp[0]?st:sp[0],b=en<sp[1]?en:sp[1];if(a>b)return null;
-  var tot=workdays(st,en),inm=workdays(a,b),cap=workdays(sp[0],sp[1])*HPD;if(!tot||!cap)return null;var h=budgetDept(pr,dept)*inm/tot;return {h:h,fte:h/cap}}
+/* back from a date by n working days (the day itself counts as the first) */
+function wdBack(day,n){var d=new Date(day+"T00:00:00"),k=0;while(true){if(WEEKEND.indexOf(d.getDay())<0){k++;if(k>=n)break}d.setDate(d.getDate()-1)}return iso(d)}
+/* The department's work on a project, as windows of time with hours, taken from the deliverables schedule:
+   each deliverable is worked on from its start (or its due date minus its duration, or the day after the previous due date) up to its due date.
+   Hours entered on a deliverable are used as they are; the rest of the department's budget is shared equally by the deliverables without hours.
+   With no dated deliverables, the hours are spread evenly over the whole project. */
+function deptSchedule(pr,dept){var st=pr.start,en=pr.end||finishOf(pr.start,pr.days),B=budgetDept(pr,dept),out=[];
+  var ds=(pr.deliverables||[]).filter(function(d){return d.dept===dept&&d.due}).sort(function(a,b){return a.due.localeCompare(b.due)});
+  if(!ds.length){if(st&&en&&B)out.push({from:st,to:en,h:B,name:"",auto:true});return out}
+  var fixed=0,auto=0;ds.forEach(function(d){if(+d.hours>0)fixed+=+d.hours;else auto++});var each=auto?Math.max(0,B-fixed)/auto:0,prev="";
+  ds.forEach(function(d){var from=d.start||(+d.days>0?wdBack(d.due,+d.days):prev?iso(new Date(new Date(prev+"T00:00:00").getTime()+864e5)):(st||d.due));
+    if(from>d.due)from=d.due;out.push({from:from,to:d.due,h:+d.hours>0?+d.hours:each,name:d.name,d:d});if(d.due!==prev)prev=d.due});
+  if(!auto&&B>fixed&&st&&en)out.push({from:st,to:en,h:B-fixed,name:"",auto:true});
+  return out}
+/* engineers needed = hours that month / one engineer's hours that month */
+function loadOf(pr,dept,y,m){var sp=monthSpan(y,m),cap=workdays(sp[0],sp[1])*HPD,h=0,on=[];if(!cap)return null;
+  deptSchedule(pr,dept).forEach(function(w){var a=w.from>sp[0]?w.from:sp[0],b=w.to<sp[1]?w.to:sp[1];if(a>b)return;var tot=workdays(w.from,w.to)||1,inm=workdays(a,b)||(w.from===w.to?1:0);if(!inm)return;h+=w.h*inm/tot;if(w.name)on.push(w.name)});
+  return h||on.length?{h:h,fte:h/cap,on:on}:null}
 function assigned(pr,dept){return (pr.members||[]).map(function(id){return S.roster[id]}).filter(function(s){return s&&s.team===dept&&!s.vacant})}
 function ypDepts(){var t=[];projects().forEach(function(pr){(pr.depts||[]).forEach(function(d){if(t.indexOf(d)<0)t.push(d)});(pr.deliverables||[]).forEach(function(d){if(d.dept&&t.indexOf(d.dept)<0)t.push(d.dept)})});
   var ord=teamNames();return t.sort(function(a,b){var i=ord.indexOf(a),j=ord.indexOf(b);return (i<0?99:i)-(j<0?99:j)||a.localeCompare(b)})}
@@ -884,13 +899,13 @@ function viewYear(c){
     +'<div class="tiles"><div><span class="lbl">Projects running in '+y+'</span><div class="big">'+live.length+'</div></div><div><span class="lbl">Deliverables due in '+y+'</span><div class="big">'+yd.length+'</div></div>'
     +'<div><span class="lbl">Sent on time</span><div class="big">'+cnt("On time")+'</div></div><div><span class="lbl">Late or overdue</span><div class="big" style="color:var(--bad)">'+(cnt("Late")+cnt("Overdue"))+'</div></div><div><span class="lbl">Coming up (7 days)</span><div class="big">'+cnt("Due soon")+'</div></div></div>'
     +'<div class="filters"><select id="yp-dept" aria-label="Department"><option value="">All departments</option>'+ypDepts().map(function(d){return '<option'+(f===d?" selected":"")+'>'+esc(d)+'</option>'}).join("")+'</select>'
-    +'<span class="hint0">Numbers = engineers needed that month (the department’s budget hours, plus approved VOs, spread over the project’s working days ÷ '+HPD+' h × working days of the month). Dots = deliverables due that month: <span class="ydots"><i class="bad">late / overdue</i><i class="warn">due soon</i><i class="good">sent on time</i><i class="plan">planned</i></span>. Click a month to see its deliverables.</span></div></section>';
+    +'<span class="hint0">Numbers = engineers needed that month, worked out automatically from each project’s deliverables: every deliverable is worked on in the days before its due date (its own start date or duration if you entered one, otherwise from the previous due date), with its hours or an equal share of the department’s budget plus approved VOs. One engineer = '+HPD+' h × working days of the month (Sunday to Thursday). Projects without dated deliverables are spread evenly from start to finish. Dots = deliverables due that month: <span class="ydots"><i class="bad">late / overdue</i><i class="warn">due soon</i><i class="good">sent on time</i><i class="plan">planned</i></span>. Click a month to see its deliverables.</span></div></section>';
   if(!deps.length)h+='<section class="sheet"><div class="empty">No projects with departments yet. Create a project under Projects.</div></section>';
   deps.forEach(function(dept){var prs=live.filter(function(pr){return (pr.depts||[]).indexOf(dept)>=0||(pr.deliverables||[]).some(function(d){return d.dept===dept&&String(d.due||"").slice(0,4)===String(y)})});if(!prs.length)return;
     var avail=seats().filter(function(s){return s.team===dept&&!s.vacant&&s.role!=="management"}).length,need=[],mh=[];for(var m=0;m<12;m++){need[m]=0;mh[m]=0}
     var body=prs.map(function(pr){var as=assigned(pr,dept),peak=0,cells="";
       for(var m=0;m<12;m++){var l=loadOf(pr,dept,y,m),ym=y+"-"+String(m+1).padStart(2,"0"),dl=delivIn(pr,dept,ym);if(l){need[m]+=l.fte;mh[m]+=l.h;peak=Math.max(peak,l.fte)}
-        cells+='<td class="ym'+(l?" on":"")+(m===cm?" now":"")+(ym===sel?" pick":"")+'" data-ym="'+ym+'" title="'+esc(MON[m]+" "+y+(l?": "+Math.round(l.h)+" h ≈ "+l.fte.toFixed(1)+" engineers":"")+(dl.length?" · "+dl.map(function(x){return x.d.name+" ("+timing(x.d)[0]+")"}).join(", "):""))+'">'+(l?'<b>'+(l.fte<0.05?"<0.1":l.fte.toFixed(1))+'</b>':"")+dots(dl)+'</td>'}
+        cells+='<td class="ym'+(l?" on":"")+(m===cm?" now":"")+(ym===sel?" pick":"")+'" data-ym="'+ym+'" title="'+esc(MON[m]+" "+y+(l?": "+Math.round(l.h)+" h ≈ "+l.fte.toFixed(1)+" engineers"+(l.on.length?" · working on "+l.on.join(", "):""):"")+(dl.length?" · "+dl.map(function(x){return x.d.name+" ("+timing(x.d)[0]+")"}).join(", "):""))+'">'+(l?'<b>'+(l.fte<0.05?"<0.1":l.fte.toFixed(1))+'</b>':"")+dots(dl)+'</td>'}
       return '<tr><td><b>'+esc((pr.code?pr.code+" · ":"")+pr.name)+'</b><span class="t2 mono">'+esc((pr.start||"")+" → "+(pr.end||finishOf(pr.start,pr.days)||""))+' · '+Math.round(budgetDept(pr,dept))+' h</span></td>'
         +'<td><span class="'+(as.length&&as.length+(deptLeader(dept)?0:0)>=Math.ceil(peak-0.05)?"":"warnt")+'">'+as.length+' of '+Math.max(1,Math.ceil(peak-0.05))+'</span><span class="t2">'+esc(as.map(shortName).join(", ")||"nobody assigned yet")+'</span></td>'+cells+'</tr>'}).join("");
     var tot='<tr class="ytot"><td><b>Engineers needed</b><span class="t2">'+avail+' in the department</span></td><td></td>'+need.map(function(n,m){var pc=avail?n/avail*100:(n?999:0);
@@ -901,12 +916,14 @@ function viewYear(c){
   var ml=[];live.concat(projects().filter(function(pr){return live.indexOf(pr)<0})).forEach(function(pr){ml=ml.concat(delivIn(pr,f,sel))});ml.sort(function(a,b){return String(a.d.due).localeCompare(String(b.d.due))});
   var mi=+sel.slice(5)-1;
   h+='<section class="sheet" id="yp-month"><h2>Deliverables due in '+MON[mi]+' '+y+(f?" · "+esc(f):"")+'<span class="sp"></span><button class="btn sm" data-ymove="-1">‹ '+MON[(mi+11)%12]+'</button> <button class="btn sm" data-ymove="1">'+MON[(mi+1)%12]+' ›</button></h2>'
-    +(ml.length?'<div class="scroll"><table class="gd"><thead><tr><th>Due</th><th>Project</th><th>Deliverable</th><th>Status</th><th>On time?</th><th>Code</th><th>Review action</th><th></th></tr></thead><tbody>'+ml.map(function(x){var d=x.d,tm=timing(d);
-      return '<tr><td class="mono">'+esc(d.due)+'</td><td><span class="mono">'+esc(x.pr.code||"")+'</span><span class="t2">'+esc(x.pr.name)+'</span></td><td><b>'+esc(d.name)+'</b><span class="t2">'+esc(d.dept||"—")+(d.rev?' · <span class="mono">'+esc(d.rev)+'</span>':"")+'</span></td><td>'+esc(d.status||"Planned")+(d.issued?'<span class="t2 mono">sent '+esc(d.issued)+'</span>':"")+'</td>'
+    +(ml.length?'<div class="scroll"><table class="gd"><thead><tr><th>Due</th><th>Project</th><th>Deliverable</th><th>Work window</th><th>Status</th><th>On time?</th><th>Code</th><th>Review action</th><th></th></tr></thead><tbody>'+ml.map(function(x){var d=x.d,tm=timing(d);
+      return '<tr><td class="mono">'+esc(d.due)+'</td><td><span class="mono">'+esc(x.pr.code||"")+'</span><span class="t2">'+esc(x.pr.name)+'</span></td><td><b>'+esc(d.name)+'</b><span class="t2">'+esc(d.dept||"—")+(d.rev?' · <span class="mono">'+esc(d.rev)+'</span>':"")+'</span></td><td>'+winText(x.pr,d)+'</td><td>'+esc(d.status||"Planned")+(d.issued?'<span class="t2 mono">sent '+esc(d.issued)+'</span>':"")+'</td>'
         +'<td><span class="chip '+tm[1]+'">'+tm[0]+'</span>'+(tm[2]?'<span class="t2">'+esc(tm[2])+'</span>':"")+'</td><td>'+(d.code?codeChip(d):d.status==="Issued"?'<span class="chip warn">Awaiting</span>':"—")+'</td><td>'+(d.action?esc(d.action):"—")+'</td>'
         +'<td><button class="btn sm" data-ytrack="'+esc(x.pr.id+"|"+(d.dept||""))+'">Open in tracker</button></td></tr>'}).join("")+'</tbody></table></div>':'<div class="empty">No deliverables due in '+MON[mi]+' '+y+'.</div>')
     +'<p class="pad hint0">Sent dates, review codes and comments are updated in the Deliverables tracker; this plan picks them up straight away.</p></section>';
   return h}
+function winText(pr,d){var w=deptSchedule(pr,d.dept).filter(function(x){return x.d===d})[0];if(!w)return "—";var n=workdays(w.from,w.to)||1;
+  return '<span class="mono">'+esc(w.from.slice(5))+' → '+esc(w.to.slice(5))+'</span><span class="t2">'+n+' working day'+(n>1?"s":"")+' · '+Math.round(w.h)+' h ≈ '+(w.h/(n*HPD)).toFixed(1)+' eng.'+(+d.hours>0||+d.days>0||d.start?"":" (auto)")+'</span>'}
 function ypClick(t,d){
   if(d.yy){S.yy=(S.yy||new Date().getFullYear())+(+d.yy);S.ym=null;render();return true}
   if(d.ym){S.ym=d.ym;render();var el=$("#yp-month");if(el)el.scrollIntoView({block:"start",behavior:"smooth"});return true}
