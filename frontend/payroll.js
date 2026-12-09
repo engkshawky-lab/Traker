@@ -71,13 +71,14 @@
     }
     return Promise.all(jobs).then(function () { return out; });
   }
-  function xlsxRows(buf) {
+  function xlsxRows(buf, multi) {
     return unzip(buf).then(function (files) {
       var parse = function (t) { return new DOMParser().parseFromString(t, "application/xml"); }, shared = [];
       var ssName = Object.keys(files).filter(function (k) { return /sharedStrings/.test(k); })[0];
       if (ssName) Array.prototype.forEach.call(parse(files[ssName]).getElementsByTagName("si"), function (si) { var s = ""; Array.prototype.forEach.call(si.getElementsByTagName("t"), function (t) { if (t.parentNode.nodeName !== "rPh") s += t.textContent; }); shared.push(s); });
-      var sh = Object.keys(files).filter(function (k) { return /worksheets\/sheet\d+\.xml$/.test(k); }).sort()[0];
-      if (!sh) throw new Error("no sheet");
+      var all = Object.keys(files).filter(function (k) { return /worksheets\/sheet\d+\.xml$/.test(k); }).sort(function (x, y) { return +x.match(/(\d+)\.xml$/)[1] - +y.match(/(\d+)\.xml$/)[1]; });
+      if (!all.length) throw new Error("no sheet");
+      var sheets = all.map(function (sh) {
       var rows = [];
       Array.prototype.forEach.call(parse(files[sh]).getElementsByTagName("row"), function (r) {
         var row = [];
@@ -89,6 +90,8 @@
         rows.push(row);
       });
       return rows;
+      });
+      return multi ? sheets : sheets[0];
     });
   }
   function csvRows(text) {
@@ -160,5 +163,5 @@
     var read = /\.csv$/i.test(f.name) ? f.text().then(csvRows) : f.arrayBuffer().then(xlsxRows);
     read.then(importRows).then(function (rep) { P.report = rep; sig = ""; A.toast("Import finished."); window.TRrender(); }, function (e) { P.report = { error: "The sheet could not be imported: " + e.message }; window.TRrender(); });
   };
-  window.PAYX = { readSheet: function (f) { return /\.csv$/i.test(f.name) ? f.text().then(csvRows) : f.arrayBuffer().then(xlsxRows); }, isOpen: isOpen, allowed: allowed, gate: gate, refresh: refresh, pay: function (id) { return PAY[id] || null; }, rates: function () { return RATES; }, savePay: savePay, saveRates: saveRates, importBox: importBox, lock: function (v) { return isOpen() ? v : '<span class="chip">Locked</span>'; } };
+  window.PAYX = { readSheet: function (f) { return /\.csv$/i.test(f.name) ? f.text().then(csvRows) : f.arrayBuffer().then(function (x) { return xlsxRows(x); }); }, readSheets: function (f) { return /\.csv$/i.test(f.name) ? f.text().then(function (t) { return [csvRows(t)]; }) : f.arrayBuffer().then(function (x) { return xlsxRows(x, true); }); }, isOpen: isOpen, allowed: allowed, gate: gate, refresh: refresh, pay: function (id) { return PAY[id] || null; }, rates: function () { return RATES; }, savePay: savePay, saveRates: saveRates, importBox: importBox, lock: function (v) { return isOpen() ? v : '<span class="chip">Locked</span>'; } };
 })();

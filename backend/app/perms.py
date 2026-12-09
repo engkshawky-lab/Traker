@@ -161,6 +161,9 @@ def can_write(user, coll, doc_id, new, old, ctx, related=None):
     if coll == "projects":
         if role not in ("admin", "executive", "pm", "doc_control"):
             return False
+        if new is None:
+            # deleting a project: Admin, executives, or that project's own manager
+            return role in ("admin", "executive") or (role == "pm" and bool(user.seat) and (old or {}).get("pm") == user.seat and not _vo_decided(old, None))
         return role in ("admin", "executive") or not _vo_decided(old, new)
     if coll == "projlog":
         # over-budget justifications: append only, each signed by the person sending it

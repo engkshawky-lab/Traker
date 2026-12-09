@@ -239,3 +239,14 @@ def test_only_the_top_seat_records_its_own_kpis():
     assert not perms._manages(coo, "coo", ctx, own_ok=True)  # the COO's KPIs are filled by the CEO
     assert perms._manages(coo, "x", ctx, own_ok=True)
     assert perms._manages(ceo, "coo", ctx)
+
+
+def test_project_delete_rules():
+    from types import SimpleNamespace
+    from app import perms
+    ctx = {"roster": {}, "delegations": {}}
+    old = {"pm": "pm-seat", "vos": []}
+    assert perms.can_write(SimpleNamespace(role="executive", seat="x"), "projects", "p1", None, old, ctx)
+    assert perms.can_write(SimpleNamespace(role="pm", seat="pm-seat"), "projects", "p1", None, old, ctx)
+    assert not perms.can_write(SimpleNamespace(role="pm", seat="other"), "projects", "p1", None, old, ctx)
+    assert not perms.can_write(SimpleNamespace(role="doc_control", seat="d"), "projects", "p1", None, old, ctx)

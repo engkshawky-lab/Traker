@@ -347,3 +347,5 @@ table.yplan td.ym b{display:block}table.yplan tr.ytot td{border-top:2px solid va
 .hint0 .ydots i{margin-right:4px}.warnt{color:var(--bad);font-weight:700}
 
 input.num6{width:6.5em}
+
+.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
