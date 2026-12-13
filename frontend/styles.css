@@ -349,3 +349,7 @@ table.yplan td.ym b{display:block}table.yplan tr.ytot td{border-top:2px solid va
 input.num6{width:6.5em}
 
 .btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
+
+/* project team: one block per department */
+.tmdept{border:1px solid var(--line);border-radius:12px;padding:10px 14px}.tmdept h3{margin:0 0 8px;font-size:15px}
+.tmgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}.tmgrid .addrow select{min-width:0;flex:1}

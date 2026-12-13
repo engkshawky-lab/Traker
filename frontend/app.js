@@ -459,6 +459,9 @@ function timeInput(t){
 function teamNames(){var t=[];seats().forEach(function(s){if(t.indexOf(s.team)<0&&s.team!=="Executive")t.push(s.team)});return t}
 function cat(s){return s.team==="R&D"?"R&D":s.role==="leader"?"Team leaders":s.role==="management"?"Management":s.grade==="G8"?"Seniors":"Juniors and mid-level"}
 var CATS=["Team leaders","Seniors","Juniors and mid-level","R&D"];
+/* a person's role on one project: chosen on the project (anyone can be a senior on a project), otherwise from the organization chart */
+var PROLE={leader:"Team leaders",senior:"Seniors",engineer:"Juniors and mid-level"};
+function projCat(pr,s){var r=((pr&&pr.roles)||{})[s.id];return r&&PROLE[r]?PROLE[r]:cat(s)}
 function canManage(c,pr){return !c.preview&&!!S.db&&!!S.me.canProj}
 function budgetCells(pr){var u=used(pr.id),b=budgetTotal(pr),left=b-u.charged,pct=b?u.charged/b*100:0,cls=pct>=100?"bad":pct>=80?"warn":"good";
   return {u:u,left:left,meter:'<div class="meter"><i><b class="'+cls+'" style="width:'+Math.min(100,Math.round(pct))+'%"></b></i><span>'+hrs(left)+' h</span></div>'}}
@@ -491,7 +494,7 @@ function projDetail(c,pr,wide){
   h+=wide?'<div class="tiles"><div><span class="lbl">Project hours</span><div class="big">'+hrs(budgetTotal(pr))+'</div></div><div><span class="lbl">Normal logged</span><div class="big">'+hrs(b.u.n)+'</div></div><div><span class="lbl">Overtime × 2</span><div class="big">'+hrs(b.u.o)+' → '+hrs(b.u.o*2)+'</div></div><div><span class="lbl">Hours left</span><div class="big" style="color:var(--'+(b.left<0?"bad":"ink")+')">'+hrs(b.left)+'</div></div></div>'
     :'<div class="tiles"><div><span class="lbl">Deliverables issued</span><div class="big">'+ds.done+' / '+ds.n+'</div></div><div><span class="lbl">My approved hours</span><div class="big">'+hrs(mine)+'</div></div><div><span class="lbl">Start</span><div class="big" style="font-size:16px">'+esc(pr.start||"—")+'</div></div><div><span class="lbl">Finish</span><div class="big" style="font-size:16px">'+esc(pr.end||"—")+'</div></div></div>';
   h+='<div class="form"><div><span class="lbl">Project manager</span>'+esc(pm?pm.name:"—")+'</div><div><span class="lbl">Departments</span>'+esc((pr.depts||[]).join(", ")||"—")+'</div><div><span class="lbl">Time</span><span class="mono">'+esc(pr.start||"—")+' → '+esc(pr.end||"—")+'</span></div><div><span class="lbl">Status</span>'+esc(pr.status==="closed"?"Closed":"Active")+'</div><div><span class="lbl">Client</span>'+esc(pr.client||"—")+'</div><div><span class="lbl">Project number · duration</span><span class="mono">'+esc(pr.number||"—")+' · '+esc(pr.days===""||pr.days==null?"—":pr.days+" days")+'</span></div><div class="full"><span class="lbl">Scope</span>'+esc(pr.scope||"—")+'</div>';
-  CATS.forEach(function(ct){var m=(pr.members||[]).map(function(id){return S.roster[id]}).filter(function(s){return s&&cat(s)===ct});if(!m.length)return;
+  CATS.forEach(function(ct){var m=(pr.members||[]).map(function(id){return S.roster[id]}).filter(function(s){return s&&projCat(pr,s)===ct});if(!m.length)return;
     h+='<div class="full"><span class="lbl">'+ct+'</span><div class="chips">'+m.map(function(s){return '<span class="chip">'+esc(s.name)+'</span>'}).join("")+'</div></div>'});
   h+='</div><div class="scroll"><table><thead><tr><th>Deliverable</th><th>Department</th><th>Due</th><th>Status</th><th>Review code</th></tr></thead><tbody>'+((pr.deliverables||[]).length?(pr.deliverables||[]).map(function(d){var late=d.status!=="Issued"&&d.due&&d.due<iso(new Date());
     return '<tr><td>'+esc(d.name)+'</td><td>'+esc(d.dept||"")+'</td><td class="mono"'+(late?' style="color:var(--bad)"':"")+'>'+esc(d.due||"—")+(late?" · late":"")+'</td><td>'+esc(d.status||"Planned")+'</td><td>'+(d.code?'<span class="chip '+(d.code==="C"?"bad":d.code==="A"?"good":"")+'">'+esc(d.code)+'</span> <span class="t2 mono" style="display:inline">'+esc(d.codeDate||"")+'</span>':"—")+'</td></tr>'}).join(""):'<tr><td colspan="5" style="color:var(--muted)">No deliverables listed yet.</td></tr>')+'</tbody></table></div>';
@@ -559,11 +562,15 @@ function projForm(c){
   h+=sec("3 · Team")+'<div class="form">';
   if(!dep.length)h+='<p class="full hint0">Tick the departments first; the people of those departments appear here.</p>';
   else{
-    var leads=inpost.filter(function(s){return inDept(s)&&cat(s)==="Team leaders"}),seniors=inpost.filter(function(s){return inDept(s)&&cat(s)==="Seniors"}),
-      jun=inpost.filter(function(s){return inDept(s)&&(cat(s)==="Juniors and mid-level"||cat(s)==="R&D")}),chosen=jun.filter(function(s){return (p.members||[]).indexOf(s.id)>=0}),free=jun.filter(function(s){return (p.members||[]).indexOf(s.id)<0});
-    h+='<div class="full"><span class="lbl">Team leaders</span><div class="cks">'+(leads.length?leads.map(function(s){return '<label class="ck"><input type="checkbox" data-pm="'+esc(s.id)+'"'+((p.members||[]).indexOf(s.id)>=0?" checked":"")+'>'+esc(s.name)+' <span class="t2" style="display:inline">'+esc(s.team)+'</span></label>'}).join(""):'<span class="t2">No team leader in post in these departments.</span>')+'</div></div>';
-    if(seniors.length)h+='<div class="full"><span class="lbl">Seniors</span><div class="cks">'+seniors.map(function(s){return '<label class="ck"><input type="checkbox" data-pm="'+esc(s.id)+'"'+((p.members||[]).indexOf(s.id)>=0?" checked":"")+'>'+esc(s.name)+' <span class="t2" style="display:inline">'+esc(s.team)+'</span></label>'}).join("")+'</div></div>';
-    h+='<div class="full"><span class="lbl">Juniors and mid-level engineers</span><div class="addrow"><select id="pf-jr" aria-label="Add an engineer"><option value="">Choose an engineer to add…</option>'+free.map(function(s){return '<option value="'+esc(s.id)+'">'+esc(s.name)+' — '+esc(s.title)+'</option>'}).join("")+'</select><button class="btn sm" data-jradd="1">Add</button></div><div class="chips">'+chosen.map(function(s){return '<span class="chip pick">'+esc(s.name)+' <button type="button" data-jrrem="'+esc(s.id)+'" aria-label="Remove '+esc(s.name)+'">×</button></span>'}).join("")+'</div></div>';
+    /* one block per department: its team leaders, then seniors and engineers picked from that department's own lists */
+    var roles=p.roles||{},mem=p.members||[],role=function(s){return roles[s.id]||(cat(s)==="Seniors"?"senior":"engineer")};
+    dep.forEach(function(dn,di){var inD=inpost.filter(function(s){return s.team===dn}),leads=inD.filter(function(s){return cat(s)==="Team leaders"}),pool=inD.filter(function(s){return cat(s)!=="Team leaders"&&cat(s)!=="Management"}),
+        free=pool.filter(function(s){return mem.indexOf(s.id)<0}),picked=function(r){return pool.filter(function(s){return mem.indexOf(s.id)>=0&&role(s)===r})};
+      var picker=function(r,label,ph){var ch=picked(r);return '<div><span class="lbl">'+label+'</span><div class="addrow"><select id="pf-'+r+'-'+di+'" aria-label="'+esc(label+" — "+dn)+'"><option value="">'+ph+'</option>'+free.map(function(s){return '<option value="'+esc(s.id)+'">'+esc(s.name)+' — '+esc(s.title)+'</option>'}).join("")+'</select><button class="btn sm" data-tmadd="'+r+'|'+di+'">Add</button></div>'
+        +'<div class="chips">'+ch.map(function(s){return '<span class="chip pick">'+esc(s.name)+' <button type="button" data-tmrem="'+esc(s.id)+'" aria-label="Remove '+esc(s.name)+'">×</button></span>'}).join("")+(ch.length?"":'<span class="t2">Nobody chosen yet.</span>')+'</div></div>'};
+      h+='<div class="full tmdept"><h3>'+esc(dn)+'</h3><div class="tmgrid"><div><span class="lbl">Team leader</span><div class="cks">'+(leads.length?leads.map(function(s){return '<label class="ck"><input type="checkbox" data-pm="'+esc(s.id)+'"'+(mem.indexOf(s.id)>=0?" checked":"")+'>'+esc(s.name)+'</label>'}).join(""):'<span class="t2">No team leader in post.</span>')+'</div></div>'
+        +(pool.length?picker("senior","Seniors","Choose a senior…")+picker("engineer","Engineers (junior and mid-level)","Choose an engineer…"):'<div><span class="t2">No other staff in post in '+esc(dn)+'.</span></div>')+'</div></div>'});
+    h+='<p class="full hint0">Each department has its own lists. The role is for this project only: a mid-level engineer can be the senior on one project and an engineer on another, without changing their job card or grade.</p>';
   }
   h+='</div>'+sec("4 · Deliverables")+'<div class="scroll"><table><thead><tr><th>Deliverable / drawing</th><th>Department</th><th>Due date</th><th>Duration (working days)</th><th>Hours</th><th></th></tr></thead><tbody>'
    +(p.deliverables||[]).map(function(d,i){return '<tr><td><input class="rowin" type="text" maxlength="140" data-di="'+i+'" data-df="name" value="'+esc(d.name||"")+'" aria-label="Deliverable name"></td><td><select data-di="'+i+'" data-df="dept" aria-label="Department">'+[""].concat(dep.length?dep:tn).map(function(o){return '<option'+(o===(d.dept||"")?" selected":"")+'>'+esc(o)+'</option>'}).join("")+'</select></td><td><input type="date" data-di="'+i+'" data-df="due" value="'+esc(d.due||"")+'" aria-label="Due date"></td><td><input type="number" min="1" step="1" class="num6" data-di="'+i+'" data-df="days" placeholder="auto" value="'+esc(d.days||"")+'" aria-label="Duration in working days"></td><td><input type="number" min="0" step="1" class="num6" data-di="'+i+'" data-df="hours" placeholder="auto" value="'+esc(d.hours||"")+'" aria-label="Hours"></td><td><button class="btn sm" data-prem="deliverables" data-idx="'+i+'">Remove</button></td></tr>'}).join("")
@@ -588,7 +595,7 @@ function saveProject(){var c=ctx();collectForm();var p=S.pedit;if(!p)return;
   if(!(+p.hours>0)){toast("Enter the total hours of the project.");return}
   var today=iso(new Date()),dh={};(p.depts||[]).forEach(function(d){dh[d]=+((p.deptHours||{})[d])||0});
   var doc={id:p.id,name:p.name,code:p.code||"",number:p.number||"",client:p.client||"",scope:p.scope||"",start:p.start,days:+p.days,end:finishOf(p.start,p.days),
-    depts:p.depts||[],hours:+p.hours,deptHours:dh,pm:p.pm||"",status:p.status==="closed"?"closed":"active",members:p.members||[],vos:p.vos||[],
+    depts:p.depts||[],hours:+p.hours,deptHours:dh,pm:p.pm||"",status:p.status==="closed"?"closed":"active",members:p.members||[],roles:(function(){var r={};(p.members||[]).forEach(function(id){var x=(p.roles||{})[id];if(x)r[id]=x});return r})(),vos:p.vos||[],
     deliverables:(p.deliverables||[]).filter(function(d){return String(d.name||"").trim()}).map(function(d){return {name:d.name.trim(),dept:d.dept||"",due:d.due||"",status:d.status||"Planned",issued:d.issued||"",rev:d.rev||"",code:d.code||"",codeDate:d.codeDate||"",comments:d.comments||"",action:d.action||"",start:d.start||"",days:+d.days>0?Math.round(+d.days):"",hours:+d.hours>0?Math.round(+d.hours):""}}),
     issues:(p.issues||[]).filter(function(x){return String(x.note||"").trim()}).map(function(x){return {date:x.date||today,note:x.note.trim()}}),
     updatedBy:S.me.id,updatedAt:new Date().toISOString()};
@@ -641,8 +648,8 @@ function voClick(t,d){var pr=S.psel&&S.projects[S.psel];if(!pr)return false;
   if(d.just){saveJust(pr,d.just,d.role);return true}
   return false}
 function formClick(t,d){
-  if(d.jradd){collectForm();var v=$("#pf-jr").value;if(!v){toast("Choose an engineer from the list.");return true}S.pedit.members.push(v);render();return true}
-  if(d.jrrem){collectForm();S.pedit.members=S.pedit.members.filter(function(x){return x!==d.jrrem});render();return true}
+  if(d.tmadd){collectForm();var tr=d.tmadd.split("|"),v=$("#pf-"+tr[0]+"-"+tr[1]).value;if(!v){toast("Choose a person from the list.");return true}if(S.pedit.members.indexOf(v)<0)S.pedit.members.push(v);S.pedit.roles=S.pedit.roles||{};S.pedit.roles[v]=tr[0];render();return true}
+  if(d.tmrem){collectForm();S.pedit.members=S.pedit.members.filter(function(x){return x!==d.tmrem});if(S.pedit.roles)delete S.pedit.roles[d.tmrem];render();return true}
   return false}
 
 
