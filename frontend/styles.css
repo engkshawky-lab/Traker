@@ -353,3 +353,14 @@ input.num6{width:6.5em}
 /* project team: one block per department */
 .tmdept{border:1px solid var(--line);border-radius:12px;padding:10px 14px}.tmdept h3{margin:0 0 8px;font-size:15px}
 .tmgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}.tmgrid .addrow select{min-width:0;flex:1}
+
+/* submittals and their drawings */
+.seg2{display:inline-flex;gap:4px}.btn.linkish{display:block;margin-top:4px;border:0;background:none;padding:2px 0;color:var(--accent);font-size:12.5px;cursor:pointer}
+.items{padding:6px 4px}.items table input,.items table select{width:100%;min-width:70px;box-sizing:border-box}.items .chips{margin-bottom:6px}
+.items .addrow input{flex:1;min-width:120px}
+
+/* accounts table fits the page: no hidden Status / action columns */
+table.acct{width:100%;table-layout:fixed}table.acct th:nth-child(1){width:24%}table.acct th:nth-child(2){width:15%}table.acct th:nth-child(3){width:31%}table.acct th:nth-child(4){width:14%}table.acct th:nth-child(5){width:16%}
+table.acct td{overflow-wrap:anywhere;vertical-align:top}table.acct select{width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+table.acct td.acts{display:flex;flex-direction:column;gap:6px;align-items:stretch}table.acct td.acts .btn{white-space:normal}
+@media (max-width:760px){table.acct{table-layout:auto;min-width:640px}}

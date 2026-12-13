@@ -131,14 +131,13 @@
     h += '<form class="sheet" id="nu-form"><h2>Create account</h2><div class="form"><label class="f"><span class="lbl">Full name</span><input type="text" id="nu-name" maxlength="200" required></label><label class="f"><span class="lbl">Email</span><input type="email" id="nu-email" required></label>'
       + '<label class="f"><span class="lbl">Role</span><select id="nu-role">' + roleOptions("engineer") + '</select></label><label class="f"><span class="lbl">Job card (seat)</span><select id="nu-seat">' + seatOptions("", taken) + '</select></label>'
       + '<div class="full"><button class="btn pri">Create account</button> <span style="color:var(--muted);font-size:13px">A random temporary password is generated; the person must change it at first sign-in.</span></div></div></form>';
-    h += '<section class="sheet"><h2>Accounts · ' + U.list.length + '</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th>Job card</th><th>Status</th><th>Last sign-in</th><th></th></tr></thead><tbody>' + U.list.map(function (u) {
+    h += '<section class="sheet"><h2>Accounts · ' + U.list.length + '</h2><div class="scroll"><table class="acct"><thead><tr><th>Name</th><th>Role</th><th>Job card</th><th>Status</th><th>Actions</th></tr></thead><tbody>' + U.list.map(function (u) {
       var locked = me.role !== "admin" && u.role === "admin", self = u.id === me.id;
       return '<tr class="' + (u.active ? "" : "vac") + '"><td><b>' + esc(u.name) + '</b><span class="t2">' + esc(u.email) + '</span></td>'
         + '<td><select data-urole="' + u.id + '" aria-label="Role"' + (locked || self ? " disabled" : "") + '>' + roleOptions(u.role) + '</select></td>'
         + '<td><select data-useat="' + u.id + '" aria-label="Job card"' + (locked ? " disabled" : "") + '>' + seatOptions(u.seat, taken) + '</select></td>'
-        + '<td>' + (u.active ? (u.mustChange ? '<span class="chip warn">Temporary password</span>' : '<span class="chip good">Active</span>') : '<span class="chip">Inactive</span>') + '</td>'
-        + '<td class="mono">' + esc(u.lastLogin ? u.lastLogin.slice(0, 10) : "Never") + '</td>'
-        + '<td>' + (locked ? "" : '<button class="btn sm" data-ureset="' + u.id + '">Reset password</button> ' + (self ? "" : '<button class="btn sm" data-uactive="' + u.id + '" data-to="' + (u.active ? "0" : "1") + '">' + (u.active ? "Deactivate" : "Reactivate") + '</button>')) + '</td></tr>';
+        + '<td>' + (u.active ? (u.mustChange ? '<span class="chip warn">Temporary password</span>' : '<span class="chip good">Active</span>') : '<span class="chip">Inactive</span>') + '<span class="t2">Last sign-in: ' + esc(u.lastLogin ? u.lastLogin.slice(0, 10) : "never") + '</span></td>'
+        + '<td class="acts">' + (locked ? "" : '<button class="btn sm" data-ureset="' + u.id + '">Reset password</button> ' + (self ? "" : '<button class="btn sm" data-uactive="' + u.id + '" data-to="' + (u.active ? "0" : "1") + '">' + (u.active ? "Deactivate" : "Reactivate") + '</button>')) + '</td></tr>';
     }).join("") + '</tbody></table></div></section>';
     return h;
   }
