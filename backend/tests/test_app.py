@@ -250,3 +250,30 @@ def test_project_delete_rules():
     assert perms.can_write(SimpleNamespace(role="pm", seat="pm-seat"), "projects", "p1", None, old, ctx)
     assert not perms.can_write(SimpleNamespace(role="pm", seat="other"), "projects", "p1", None, old, ctx)
     assert not perms.can_write(SimpleNamespace(role="doc_control", seat="d"), "projects", "p1", None, old, ctx)
+
+
+def test_password_reset_by_email(monkeypatch):
+    from app import main
+    c = TestClient(app)
+    # without mail settings the feature says so instead of pretending to send
+    monkeypatch.delenv("MAIL_FROM", raising=False)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    monkeypatch.delenv("RESEND_API_KEY", raising=False)
+    assert c.post("/api/forgot", json={"email": "engineer2@demo.example"}, headers=H).status_code == 503
+    sent = []
+    monkeypatch.setenv("MAIL_FROM", "noreply@test.example")
+    monkeypatch.setenv("SMTP_HOST", "smtp.test.example")
+    monkeypatch.setattr(main, "send_mail", lambda to, subj, text: sent.append((to, text)))
+    # an unknown email gets the same answer and no mail
+    assert c.post("/api/forgot", json={"email": "nobody@demo.example"}, headers=H).status_code == 200
+    assert sent == []
+    assert c.post("/api/forgot", json={"email": "engineer2@demo.example"}, headers=H).status_code == 200
+    assert sent and sent[0][0] == "engineer2@demo.example"
+    token = sent[0][1].split("?reset=")[1].split()[0]
+    assert c.post("/api/reset", json={"token": token, "new": "short"}, headers=H).status_code == 400
+    r = c.post("/api/reset", json={"token": token, "new": "brand-new-password-9"}, headers=H)
+    assert r.status_code == 200 and r.json()["email"] == "engineer2@demo.example"
+    # the link works once, and the new password signs in
+    assert c.post("/api/reset", json={"token": token, "new": "another-password-99"}, headers=H).status_code == 400
+    assert c.post("/api/reset", json={"token": "forged", "new": "another-password-99"}, headers=H).status_code == 400
+    client("engineer2@demo.example", "brand-new-password-9")

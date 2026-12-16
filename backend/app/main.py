@@ -163,6 +163,107 @@ async def login(request: Request, response: Response):
     return me_json(u)
 
 
+# ---------- password reset by email ----------
+# A reset link carries a signed token: the account id, its password version and a 30-minute expiry.
+# Setting a new password raises the version, so each link works once and older links stop working.
+RESET_MINUTES = 30
+_reset_log: dict[str, list[float]] = {}
+
+
+def mail_ready():
+    return bool(os.environ.get("RESEND_API_KEY") or os.environ.get("SMTP_HOST")) and bool(os.environ.get("MAIL_FROM"))
+
+
+def send_mail(to, subject, text):
+    sender = os.environ.get("MAIL_FROM", "")
+    if os.environ.get("RESEND_API_KEY"):
+        import urllib.request
+        req = urllib.request.Request("https://api.resend.com/emails", method="POST",
+                                     data=json.dumps({"from": sender, "to": [to], "subject": subject, "text": text}).encode(),
+                                     headers={"Authorization": "Bearer " + os.environ["RESEND_API_KEY"], "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=15).read()
+        return
+    import smtplib
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m["From"], m["To"], m["Subject"] = sender, to, subject
+    m.set_content(text)
+    port = int(os.environ.get("SMTP_PORT") or 587)
+    cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
+    with cls(os.environ["SMTP_HOST"], port, timeout=15) as srv:
+        if port != 465:
+            srv.starttls()
+        if os.environ.get("SMTP_USER"):
+            srv.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASS", ""))
+        srv.send_message(m)
+
+
+def app_url(request: Request):
+    base = os.environ.get("APP_URL")
+    if base:
+        return base.rstrip("/")
+    return f"{request.url.scheme}://{request.url.netloc}"
+
+
+def reset_token(u: User):
+    return jwt.encode({"rid": u.id, "pv": u.pw_version, "purpose": "reset", "exp": int(time.time()) + RESET_MINUTES * 60}, SECRET, algorithm="HS256")
+
+
+def mail_reset_link(request: Request, u: User):
+    link = app_url(request) + "/?reset=" + reset_token(u)
+    send_mail(u.email, "WIDEVUES: reset your password",
+              f"Hello {u.name},\n\nSomeone asked to reset the password for your WIDEVUES account ({u.email}).\n\n"
+              f"Open this link within {RESET_MINUTES} minutes to choose a new password:\n{link}\n\n"
+              "The link works once. If you did not ask for this, ignore this email; your password stays the same.\n")
+
+
+@app.post("/api/forgot")
+async def forgot(request: Request):
+    data = await body_json(request, 2000)
+    email = str(data.get("email", "")).strip().lower()
+    if not mail_ready():
+        raise HTTPException(503, "Password reset by email is not set up yet. Ask HR or an administrator to reset your password.")
+    ip = request.client.host if request.client else ""
+    now_t = time.time()
+    for key in (ip, email):
+        recent = [t for t in _reset_log.get(key, []) if now_t - t < 3600]
+        if len(recent) >= 5:
+            raise HTTPException(429, "Too many reset requests. Try again in an hour.")
+        _reset_log[key] = recent + [now_t]
+    with Session() as s:
+        u = s.query(User).filter(User.email == email).first()
+        if u and u.active:
+            try:
+                mail_reset_link(request, u)
+            except Exception as e:  # do not reveal whether the account exists; log for the admin
+                print(f"[traker] reset email to {email} failed: {e}")
+    return {"ok": True}
+
+
+@app.post("/api/reset")
+async def reset_password(request: Request, response: Response):
+    data = await body_json(request, 4000)
+    new = str(data.get("new", ""))
+    try:
+        p = jwt.decode(str(data.get("token", "")), SECRET, algorithms=["HS256"])
+    except jwt.PyJWTError:
+        raise HTTPException(400, "This reset link has expired or is not valid. Ask for a new one.")
+    if p.get("purpose") != "reset":
+        raise HTTPException(400, "This reset link is not valid.")
+    if len(new) < 10:
+        raise HTTPException(400, "Use at least 10 characters")
+    with Session() as s:
+        x = s.get(User, p.get("rid"))
+        if not x or not x.active or x.pw_version != p.get("pv"):
+            raise HTTPException(400, "This reset link has already been used or has expired. Ask for a new one.")
+        x.password_hash, x.must_change, x.pw_version = hash_pw(new), False, x.pw_version + 1
+        x.last_login = db.now()
+        s.add(db.LoginLog(email=x.email[:200], ok=True, ip=(request.client.host if request.client else "")[:60]))
+        s.commit()
+        set_cookie(request, response, x)
+        return me_json(x)
+
+
 @app.post("/api/logout")
 def logout(response: Response):
     response.delete_cookie(COOKIE, path="/")
@@ -303,7 +404,7 @@ def check_user_fields(actor: User, data, s, target: User | None = None):
 @app.get("/api/users")
 def list_users(actor: User = Depends(user_admin)):
     with Session() as s:
-        return {"users": [user_json(x) for x in s.query(User).order_by(User.name)], "roles": perms.ROLES}
+        return {"users": [user_json(x) for x in s.query(User).order_by(User.name)], "roles": perms.ROLES, "mail": mail_ready()}
 
 
 @app.post("/api/users")
@@ -346,6 +447,16 @@ async def update_user(uid: int, request: Request, actor: User = Depends(user_adm
         if "active" in data:
             x.active = bool(data["active"])
         out = {}
+        if data.get("emailReset"):
+            if not mail_ready():
+                raise HTTPException(400, "Email is not set up on the server yet. Use Reset password to get a temporary password instead.")
+            if not x.active:
+                raise HTTPException(400, "Reactivate the account first")
+            try:
+                mail_reset_link(request, x)
+            except Exception as e:
+                raise HTTPException(502, f"The email could not be sent ({type(e).__name__}). Check the mail settings.")
+            out["emailed"] = x.email
         if data.get("resetPassword"):
             pw = temp_password()
             x.password_hash, x.must_change, x.pw_version = hash_pw(pw), True, x.pw_version + 1
