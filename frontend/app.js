@@ -101,7 +101,8 @@ function render(){
   $("#p-prev").disabled=S.period<=FIRST;$("#p-next").disabled=S.period>=curPeriod();
   var tabs=[["my","My KPIs"]];
   if(c.seat)tabs.push(["hours","Timesheets"]);
-  if(c.seat||c.eff==="management"){tabs.push(["projects","Projects"]);tabs.push(["deliverables","Deliverables tracker"]);tabs.push(["yearplan","Year plan"]);tabs.push(["objectives","Objectives"])}
+  if(c.seat||c.eff==="management"){tabs.push(["projects","Projects"]);tabs.push(["deliverables","Deliverables tracker"]);tabs.push(["objectives","Objectives"])}
+  tabs.push(["yearplan","Year plan"]);/* every team sees the project loading and deliverables plan (read-only) */
   if(c.eff==="leader"||(c.eff==="management"&&c.seat&&descendants(c.seatId).length)){tabs.push(["team","My team"]);if(S.me.canEdit)tabs.push(["fill","Fill KPIs"])}
   if(c.seatId&&(c.eff==="management"||reportsOf(c.seatId).some(function(s){return !s.vacant}))){var nb=notifyBadge(c);tabs.push(["notify","Notifications"+(nb?" ("+nb+")":"")])}
   if(c.eff==="management")tabs.push(["company","Company"]);
