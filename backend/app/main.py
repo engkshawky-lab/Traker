@@ -20,7 +20,7 @@ COOKIE = "tr_session"
 TOKEN_HOURS = 12
 MAX_BODY = 300_000
 # one project holds all its submittals and drawings: about 5,000 drawings fit
-MAX_DOC = {"projects": 1_500_000, "tasks": 600_000}
+MAX_DOC = {"projects": 1_500_000, "tasks": 600_000, "finance": 1_000_000}
 ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,80}$")
 EMAIL_RE = re.compile(r"^[^@\s]{1,100}@[^@\s]{1,100}\.[^@\s]{1,20}$")
 FRONTEND = os.environ.get("TR_FRONTEND_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "frontend")

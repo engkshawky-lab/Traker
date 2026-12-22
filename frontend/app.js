@@ -1036,14 +1036,15 @@ function alarmCount(list){return list.filter(function(x){return x.sev!=="info"})
 var SEVL={bad:"Urgent",warn:"To do",info:"For information"};
 function alarmList(list){if(!list.length)return '<div class="empty">No alarms — everything is up to date.</div>';
   return '<ul class="alarms">'+list.map(function(x){return '<li class="'+x.sev+'"><span class="chip '+(x.sev==="info"?"":x.sev)+'">'+esc(x.cat)+'</span><div><b>'+esc(x.text)+'</b>'+(x.names.length?'<span class="t2">'+esc(x.names.slice(0,8).join(", ")+(x.names.length>8?" and "+(x.names.length-8)+" more":""))+'</span>':"")+'</div>'+(x.tab?'<a class="btn sm" href="#'+x.tab+'">Open</a>':"")+'</li>'}).join("")+'</ul>'}
-function viewNotify(c){var sid=c.seatId,mine=alarmsFor(sid),h='<section class="sheet"><h2>My alarms<span class="sp"></span><span class="hint0">'+alarmCount(mine)+' to act on</span></h2>'+alarmList(mine)+'</section>';
+function finAlarms(c){return window.FINX.alerts(c).map(function(a){return {sev:a.sev,cat:"Finance",text:a.text,tab:a.tab,names:[]}})}
+function viewNotify(c){var sid=c.seatId,mine=finAlarms(c).concat(alarmsFor(sid)),h='<section class="sheet"><h2>My alarms<span class="sp"></span><span class="hint0">'+alarmCount(mine)+' to act on</span></h2>'+alarmList(mine)+'</section>';
   if(c.eff==="management"){var hs=heads().filter(function(s){return s.id!==sid}).map(function(s){var l=alarmsFor(s.id);return {s:s,l:l,bad:l.filter(function(x){return x.sev==="bad"}).length,warn:l.filter(function(x){return x.sev==="warn"}).length}}).sort(function(a,b){return b.bad-a.bad||b.warn-a.warn});
     var cats=["KPIs","Timesheets","Daily performance","Performance","Leave","Projects","Deliverables"];
     h+='<section class="sheet"><h2>All heads · alarms<span class="sp"></span><span class="hint0">'+hs.filter(function(x){return x.bad}).length+' of '+hs.length+' heads have urgent items</span></h2><div class="scroll"><table><thead><tr><th>Head</th>'+cats.map(function(t){return '<th>'+t+'</th>'}).join("")+'<th></th></tr></thead><tbody>'
       +hs.map(function(x){return '<tr class="'+(S.nhead===x.s.id?"sel":"")+'"><td><b>'+esc(x.s.name)+'</b><span class="t2">'+esc(x.s.title)+'</span></td>'+cats.map(function(t){var it=x.l.filter(function(y){return y.cat===t});if(!it.length)return '<td><span class="ok-dot" title="Nothing">✓</span></td>';var sev=it.some(function(y){return y.sev==="bad"})?"bad":it.some(function(y){return y.sev==="warn"})?"warn":"";return '<td><span class="chip '+sev+'" title="'+esc(it.map(function(y){return y.text}).join(" · "))+'">'+it.length+'</span></td>'}).join("")
         +'<td><button class="btn sm" data-nhead="'+esc(x.s.id)+'">'+(S.nhead===x.s.id?"Hide":"Details")+'</button></td></tr>'+(S.nhead===x.s.id?'<tr class="sel"><td colspan="'+(cats.length+2)+'">'+alarmList(x.l)+'</td></tr>':"")}).join("")+'</tbody></table></div><p class="pad hint0">Each head sees their own alarms in Notifications and on Home. Rules: KPIs entered by the 5th and signed off by the 8th; timesheets approved weekly; every working day (Sunday to Thursday) each person logs their hours; an off-track result needs an action plan by the 10th.</p></section>'}
   return h}
-function notifyBadge(c){var n=alarmCount(alarmsFor(c.seatId));return n}
+function notifyBadge(c){var n=alarmCount(finAlarms(c).concat(alarmsFor(c.seatId)));return n}
 
 /* ---------- deliverables tracker: every project's deliverables in one place ---------- */
 var ACTIONS=["Proceed","Proceed with comments","Revise and resubmit","Resubmit for record","Rejected — redo","Awaiting review","Closed"];
@@ -1294,7 +1295,7 @@ function boot(){
   }).catch(function(){S.ready=true;render()});
 }
 window.TRrender=render;window.TRstate=S;
-window.TRapp={editing:function(){/* a button waiting for its second, confirming click also holds a refresh, for up to a minute */
+window.TRapp={budgetTotal:budgetTotal,editing:function(){/* a button waiting for its second, confirming click also holds a refresh, for up to a minute */
   S.armed=$('#view [data-sure="1"]')?(S.armed||0)+1:0;return S.typing||!!S.pedit||(S.armed>0&&S.armed<4)},projName:pname,uidOfSeat:uidOfSeat,alarmsFor:alarmsFor,alarmCount:alarmCount,reportsOf:reportsOf,lineMgr:lineMgr,projAlerts:projAlerts,alertText:alertText,readAlerts:readAlerts,markAlerts:markAlerts,needsJust:needsJust,esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,statusOf:statusOf,isBad:isBad,MON:MON};
 boot();
 })();

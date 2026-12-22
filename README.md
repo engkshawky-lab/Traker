@@ -168,7 +168,7 @@ project their department works on, and those their people are on. A seat marked 
 | Team | My team (fill KPIs), timesheet and overtime approvals, leave approvals, manager appraisals, approval delegation |
 | Projects | Projects with deliverables and code tracker (A, B, C, D, Rejected) and hours breakdown, tasks, task progress, objectives |
 | Executive | Company KPIs, executive dashboard and project portfolio, department analytics, resource allocation |
-| Financial | Project budgets and actual labour cost, invoices and payments, cash flow, hourly rates and overhead |
+| Financial | Contracts with payment milestones linked to deliverables, client invoices (VAT, withholding tax, retention, currencies, partial payments, overdue ageing), supplier bills and expenses, budgets with forecast cost and profit at completion, cash flow forecast, hourly rates and overhead |
 | HR | Employees (seat, record and pay), attendance upload, payroll with CSV export, overtime analytics |
 | Admin | Users, companies/departments/positions, task templates, appraisal template, menu permissions per role, change log and backup, sign-in activity |
 

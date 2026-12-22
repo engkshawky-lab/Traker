@@ -157,6 +157,10 @@ def test_hr_finance_and_self_service_rules():
     assert put(eng1, "finance", "p1", {"budget": 1}).status_code == 403
     data = eng1.get("/api/state").json()["data"]
     assert data["finance"] == {} and "finance" not in data["config"]
+    # company costs with no project are not shown to HR, who may see project finance
+    assert put(gm, "finance", "company", {"expenses": [{"id": "e1", "supplier": "Landlord", "amount": 10}]}).status_code == 200
+    assert set(hr.get("/api/state").json()["data"]["finance"]) == {"p1"}
+    assert set(gm.get("/api/state").json()["data"]["finance"]) == {"p1", "company"}
     assert put(hr, "config", "main", {"cPenalty": 0}).status_code == 403
     assert put(hr, "config", "org", {"leaveDays": 21}).status_code == 200
     # leave: own requests only, the leader decides, a decided request is locked

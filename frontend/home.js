@@ -29,7 +29,7 @@
   function icon(name, size) { return '<svg class="ic" width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[name] || P.list) + '</svg>'; }
   var NAVICON = { home: "home", my: "target", hours: "clock", month: "calendar", requests: "sun", attendance: "check", perf: "star", tickets: "ticket", directory: "people",
     team: "people", fill: "target", notify: "bell", teamreq: "sun", appraise: "star", deleg: "swap", projects: "folder", deliverables: "check", yearplan: "calendar", tasks: "list", taskprog: "chart", objectives: "flag", company: "chart", exec: "chart",
-    depts: "chart", resources: "people", budgets: "money", invoices: "money", cash: "money", rates: "money", employees: "people", attadmin: "check", payroll: "lock",
+    depts: "chart", resources: "people", budgets: "money", contracts: "folder", invoices: "money", expenses: "money", changelog: "clock", cash: "money", rates: "money", employees: "people", attadmin: "check", payroll: "lock",
     otan: "clock", access: "lock", org: "gear", templates: "book", apptpl: "book", roleperm: "lock", logins: "lock" };
 
   /* ---------- a simpler menu: everyday items first, the rest under "More" ---------- */
@@ -135,6 +135,7 @@
       if (!c.preview) setTimeout(function () { A.markAlerts(al.map(function (a) { return a.id; })); }, 4000);
     }
     if (c.seatId && A.alarmsFor) { var al = A.alarmsFor(c.seatId), urg = al.filter(function (x) { return x.sev === "bad"; }).length; if (urg) out.unshift(["bell", urg + " urgent alarm" + (urg > 1 ? "s" : "") + " for your team: " + al.filter(function (x) { return x.sev === "bad"; }).map(function (x) { return x.cat; }).join(", ") + ".", "notify", "bad"]); }
+    window.FINX.alerts(c).forEach(function (a) { out.push(["money", a.text, a.tab, a.sev]); });
     var tickets = Object.keys(S.tickets).filter(function (k) { var x = S.tickets[k]; return x.status === "Open" && x.by !== S.me.uid; }).length;
     if (tickets && (X.is("admin", "hr", "executive") || c.eff === "leader")) out.push(["ticket", tickets + " open ticket" + (tickets > 1 ? "s" : "") + " to look at.", "tickets", ""]);
     if (!out.length) out.push(["check", "You're all caught up. Have a great day!", "", "good"]);

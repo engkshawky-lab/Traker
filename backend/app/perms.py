@@ -140,7 +140,8 @@ def can_read(user, coll, doc_id, ctx, data=None):
             return True
         return doc_id in scope(user, ctx)
     if coll == "finance":
-        return user.role in FINANCE_READ
+        # company costs that belong to no project (rent, overheads) stay with the people who run the money
+        return user.role in FINANCE_READ and (doc_id != "company" or user.role in ("admin", "executive", "accountant"))
     if coll == "tickets":
         return (data or {}).get("by") == user.id or _ticket_handler(user, data, ctx)
     return False

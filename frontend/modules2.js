@@ -1,4 +1,4 @@
-/* Finance, executive dashboards, tasks, tickets and appraisals. Uses the helpers from modules.js. */
+/* Executive dashboards, tasks, tickets and appraisals. Uses the helpers from modules.js. */
 (function () {
   "use strict";
   var A = window.TRapp, S = window.TRstate, X = window.MODX, esc = A.esc, hrs = A.hrs;
@@ -11,60 +11,9 @@
   }
   document.addEventListener("change", function (ev) { var k = ev.target.dataset && ev.target.dataset.pick; if (k) { UI.f[k] = ev.target.value; UI.edit = null; window.TRrender(); } });
 
-  /* ---------- money ---------- */
-  function finDoc(pid) { var f = S.finance[pid] || {}; return { budget0: +f.budget0 || 0, budget: +f.budget || 0, overhead: f.overhead == null || f.overhead === "" ? X.fin().overhead : +f.overhead, invoices: f.invoices || [] }; }
-  /* labour cost = approved hours × the person's hourly rate (overtime × the overtime pay factor), plus overhead */
-  function cost(pid, filter) {
-    var c = 0, f = X.fin();
-    X.approvedHours(function (x) { return x.p === pid && (!filter || filter(x)); }).forEach(function (x) { c += (x.n + x.o * f.otPay) * X.rate(x.seat); });
-    return c * (1 + finDoc(pid).overhead / 100);
-  }
-  function invTotals(pid) { var inv = finDoc(pid).invoices, t = 0, paid = 0; inv.forEach(function (i) { t += +i.amount || 0; if (i.status === "Paid") paid += +i.amount || 0; }); return { invoiced: t, paid: paid }; }
+  /* money: contracts, invoices, expenses and forecasts are in finance.js */
+  var finDoc = window.FINX.finDoc, cost = window.FINX.cost;
   function variance(b, c) { return b ? Math.round((b - c) / b * 100) + "%" : "—"; }
-  var RATE_CATS = ["Management", "Team leaders", "Seniors", "Juniors and mid-level", "R&D"];
-  views.rates = function () {
-    if (!window.PAYX.isOpen()) return window.PAYX.gate("Rates and overhead");
-    var f = X.fin();
-    return sheet("Hourly rates by position (EGP per hour)", '<div class="form">' + RATE_CATS.map(function (c, i) { return '<label class="f"><span class="lbl">' + esc(c) + '</span><input type="number" min="0" step="any" id="rt-' + i + '" value="' + esc(f.rates[c] == null ? "" : f.rates[c]) + '"></label>'; }).join("")
-      + '<label class="f"><span class="lbl">Overtime pay factor</span><input type="number" min="1" step="0.05" id="rt-ot" value="' + f.otPay + '"></label><label class="f"><span class="lbl">Default overhead (%)</span><input type="number" min="0" step="any" id="rt-oh" value="' + f.overhead + '"></label>'
-      + '<div class="full">' + btn("Save", "rates-save", {}, "pri") + ' <span style="color:var(--muted);font-size:13px">A person’s own hourly rate on their employee record takes priority over the position rate. The overtime pay factor is what the employee is paid; project hours are still charged at double.</span></div></div>');
-  };
-  actions["rates-save"] = function () { var r = {}; RATE_CATS.forEach(function (c, i) { var v = $("#rt-" + i).value; if (v !== "") r[c] = Math.max(0, +v || 0); }); var op = Math.max(1, +$("#rt-ot").value || 1), oh = Math.max(0, +$("#rt-oh").value || 0); A.write(function () { return window.PAYX.saveRates(r, op, oh); }, "Rates saved (encrypted)."); };
-  var BUD_F = [{ k: "budget0", label: "Original budget (EGP)", type: "number" }, { k: "budget", label: "Current budget (EGP)", type: "number" }, { k: "overhead", label: "Overhead factor (%)", type: "number" }];
-  views.budgets = function () {
-    if (!window.PAYX.isOpen()) return window.PAYX.gate("Project budgets");
-    var e = UI.edit && UI.edit.v === "budgets" ? UI.edit : null, tb = 0, tc = 0;
-    var rows = A.projects().map(function (p) { var f = finDoc(p.id), c = cost(p.id), u = A.used(p.id), t = invTotals(p.id); tb += f.budget; tc += c; return ['<b>' + esc(p.name) + '</b><span class="t2 mono">' + esc(p.code || "") + '</span>', money(f.budget0), money(f.budget), f.overhead + "%", hrs(u.n + u.o), money(c), '<span style="color:var(--' + (f.budget && c > f.budget ? "bad" : "good") + ')">' + variance(f.budget, c) + '</span>', money(t.invoiced), money(t.paid), btn("Edit", "bud-edit", { id: p.id })]; });
-    return (e ? sheet("Budget · " + esc(pname(e.id)), form(BUD_F, S.finance[e.id] || { overhead: X.fin().overhead }, btn("Save", "bud-save", {}, "pri") + " " + btn("Cancel", "edit-close", {}, ""))) : "")
-      + sheet("Project budgets", tiles([["Projects", rows.length], ["Current budgets", money(tb)], ["Labour cost to date", money(tc)], ["Budget used", tb ? Math.round(tc / tb * 100) + "%" : "—"]])
-        + tbl(["Project", "#Original", "#Current", "#Overhead", "#Hours", "#Actual cost", "#Variance", "#Invoiced", "#Collected", ""], rows, "No projects yet.")
-        + '<div class="pad" style="color:var(--muted);font-size:13px">Actual cost counts approved hours only, at each person’s hourly rate, plus the overhead factor. Set the rates under Rates and overhead.</div>', btn("Export CSV", "bud-csv"));
-  };
-  actions["bud-edit"] = function (d) { UI.edit = { v: "budgets", id: d.id }; };
-  actions["bud-save"] = function () { var id = UI.edit.id, v = read(BUD_F), doc = clone(S.finance[id]); doc.budget0 = +v.budget0 || 0; doc.budget = +v.budget || 0; doc.overhead = v.overhead === "" ? X.fin().overhead : +v.overhead; doc.invoices = doc.invoices || []; UI.edit = null; put("finance/" + id, doc, "Budget saved."); };
-  actions["bud-csv"] = function () { X.csv("project-budgets.csv", ["Code", "Project", "Original budget", "Current budget", "Overhead %", "Approved hours", "Actual cost", "Invoiced", "Collected"], A.projects().map(function (p) { var f = finDoc(p.id), u = A.used(p.id), t = invTotals(p.id); return [p.code, p.name, f.budget0, f.budget, f.overhead, u.n + u.o, Math.round(cost(p.id)), t.invoiced, t.paid]; })); };
-  var INV_F = [{ k: "no", label: "Invoice number" }, { k: "date", label: "Invoice date", type: "date" }, { k: "amount", label: "Amount (EGP)", type: "number" }, { k: "status", label: "Status", type: "select", options: ["Unpaid", "Paid"] }, { k: "paidDate", label: "Payment date", type: "date" }];
-  views.invoices = function () {
-    var sel = projSelect("inv"), pid = UI.f.inv; if (!pid) return sheet("Invoices and payments", '<div class="empty">Create a project first.</div>');
-    var f = finDoc(pid), t = invTotals(pid), e = UI.edit && UI.edit.v === "invoices" ? UI.edit : null, cur = e && f.invoices.filter(function (i) { return i.id === e.id; })[0];
-    return sheet("Invoices and payments", tiles([["Current budget", money(f.budget)], ["Invoiced", money(t.invoiced)], ["Collected", money(t.paid)], ["Outstanding", money(t.invoiced - t.paid)]])
-      + tbl(["Invoice", "Date", "#Amount", "Status", "Paid on", ""], f.invoices.slice().sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); }).map(function (i) { return ['<b>' + esc(i.no) + '</b>', mono(i.date), money(i.amount), chip(i.status, i.status === "Paid" ? "good" : "warn"), mono(i.paidDate || "—"), btn("Edit", "inv-edit", { id: i.id }) + " " + btn("Remove", "inv-del", { id: i.id, confirm: "Confirm remove" })]; }), "No invoices for this project yet."), sel + btn("New invoice", "inv-new", {}, "sm pri"))
-      + (e ? sheet(cur ? "Edit invoice" : "New invoice", form(INV_F, cur || { status: "Unpaid", date: A.iso(new Date()) }, btn("Save", "inv-save", {}, "pri") + " " + btn("Cancel", "edit-close", {}, ""))) : "");
-  };
-  actions["inv-new"] = function () { UI.edit = { v: "invoices", id: A.newId() }; };
-  actions["inv-edit"] = function (d) { UI.edit = { v: "invoices", id: d.id }; };
-  function saveInv(mut, msg) { var pid = UI.f.inv, doc = clone(S.finance[pid]); doc.invoices = doc.invoices || []; mut(doc.invoices); put("finance/" + pid, doc, msg); }
-  actions["inv-save"] = function () { var v = read(INV_F), id = UI.edit.id; if (!v.no || !(+v.amount > 0)) { A.toast("Enter the invoice number and amount."); return; } v.id = id; if (v.status === "Paid" && !v.paidDate) v.paidDate = A.iso(new Date()); if (v.status !== "Paid") v.paidDate = ""; UI.edit = null; saveInv(function (a) { var i = a.findIndex(function (x) { return x.id === id; }); if (i >= 0) a[i] = v; else a.push(v); }, "Invoice saved."); };
-  actions["inv-del"] = function (d) { saveInv(function (a) { var i = a.findIndex(function (x) { return x.id === d.id; }); if (i >= 0) a.splice(i, 1); }, "Invoice removed."); };
-  views.cash = function () {
-    if (!window.PAYX.isOpen()) return window.PAYX.gate("Cash flow");
-    var months = []; for (var i = 5; i >= 0; i--) months.push(A.shift(S.period, -i));
-    var rows = months.map(function (m) { var inv = 0, paid = 0, c = 0; A.projects().forEach(function (p) { finDoc(p.id).invoices.forEach(function (x) { if (String(x.date).slice(0, 7) === m) inv += +x.amount || 0; if (x.status === "Paid" && String(x.paidDate).slice(0, 7) === m) paid += +x.amount || 0; }); c += cost(p.id, function (x) { return x.date.slice(0, 7) === m; }); }); return { m: m, inv: inv, paid: paid, c: c }; });
-    var t = rows.reduce(function (a, r) { return { inv: a.inv + r.inv, paid: a.paid + r.paid, c: a.c + r.c }; }, { inv: 0, paid: 0, c: 0 }), max = Math.max.apply(null, rows.map(function (r) { return Math.max(r.paid, r.c); }).concat([1]));
-    return sheet("Cash flow · six months to " + esc(A.plabel(S.period)), tiles([["Invoiced", money(t.inv)], ["Collected", money(t.paid)], ["Labour cost", money(t.c)], ["Net (collected − cost)", '<span style="color:var(--' + (t.paid - t.c < 0 ? "bad" : "good") + ')">' + money(t.paid - t.c) + '</span>']])
-      + tbl(["Month", "#Invoiced", "#Collected", "#Labour cost", "#Net", "Collected vs cost"], rows.map(function (r) { return ['<b>' + esc(A.plabel(r.m)) + '</b>', money(r.inv), money(r.paid), money(r.c), '<span style="color:var(--' + (r.paid - r.c < 0 ? "bad" : "good") + ')">' + money(r.paid - r.c) + '</span>', '<div class="meter"><i><b class="good" style="width:' + Math.round(r.paid / max * 100) + '%"></b></i></div><div class="meter" style="margin-top:3px"><i><b class="warn" style="width:' + Math.round(r.c / max * 100) + '%"></b></i></div>']; }))
-      + '<div class="pad" style="color:var(--muted);font-size:13px">Green bar: collected. Amber bar: labour cost. Cost covers approved hours only and does not include salaries not booked to projects, rent or other expenses.</div>');
-  };
 
   /* ---------- executive ---------- */
   function avgKpi(list) { var n = 0, s = 0; list.forEach(function (x) { var e = A.entryOf(x.id, S.period), v = e ? A.score(x, e.vals, S.period) : null; if (v != null) { n++; s += v; } }); return n ? s / n : null; }
@@ -74,7 +23,7 @@
     var rows = ps.map(function (p) { var u = A.used(p.id), f = finDoc(p.id), c = cost(p.id), d = delivCount(p), left = (+p.hours || 0) - u.charged, pct = +p.hours ? u.charged / p.hours * 100 : 0; th += u.n + u.o; tc += c; tb += f.budget; bh += +p.hours || 0;
       return [chip(p.status === "closed" ? "Closed" : "Active", p.status === "closed" ? "" : "good"), '<b>' + esc(p.code || "") + '</b><span class="t2">' + esc(p.name) + '</span>', esc(X.seatName(p.pm)), (p.members || []).length, hrs(u.n + u.o), hrs(+p.hours || 0), '<div class="meter"><i><b class="' + (pct >= 100 ? "bad" : pct >= 80 ? "warn" : "good") + '" style="width:' + Math.min(100, Math.round(pct)) + '%"></b></i><span>' + hrs(left) + ' h</span></div>', money(f.budget), window.PAYX.lock(money(c)), window.PAYX.lock(variance(f.budget, c)), d.done + " / " + d.n + (d.bad ? " " + chip(d.bad + " penalised", "bad") : "")]; });
     var k = avgKpi(people);
-    return sheet("Executive dashboard · " + esc(A.plabel(S.period)), tiles([["Active projects", act.length + " / " + ps.length], ["People in post", people.length], ["Approved hours", hrs(th)], ["Labour cost", window.PAYX.lock(money(tc))]])
+    return sheet("Executive dashboard · " + esc(A.plabel(S.period)), tiles([["Active projects", act.length + " / " + ps.length], ["People in post", people.length], ["Approved hours", hrs(th)], ["Cost to date", window.PAYX.lock(money(tc))]])
       + tiles([["Budget used", window.PAYX.lock(tb ? Math.round(tc / tb * 100) + "%" : "—")], ["Project hours used", bh ? Math.round(ps.reduce(function (a, p) { return a + A.used(p.id).charged; }, 0) / bh * 100) + "%" : "—"], ["Average KPI attainment", k == null ? "—" : Math.round(k) + "%"], ["Penalised drawings", ps.reduce(function (a, p) { return a + delivCount(p).bad; }, 0)]]))
       + sheet("Project portfolio", tbl(["Status", "Project", "Project manager", "#Team", "#Hours", "#Budget h", "Hours left", "#Budget", "#Actual cost", "#Variance", "Deliverables"], rows, "No projects yet."), btn("Export CSV", "exec-csv"));
   };
