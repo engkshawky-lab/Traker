@@ -211,7 +211,7 @@ def test_variation_orders_and_justifications():
     from app.perms import can_write
     gm, leader, eng = client("gm@demo.example"), client("leader@demo.example"), client("engineer1@demo.example")
     pm = SimpleNamespace(role="pm", seat="pm-01", id=99)
-    base = {"id": "p2", "name": "VO project", "hours": 100, "deptHours": {"Architecture": 100}, "vos": []}
+    base = {"id": "p2", "name": "VO project", "hours": 100, "deptHours": {"Architecture": 100}, "depts": ["Architecture"], "members": ["arc-01"], "vos": []}
     pending = dict(base, vos=[{"id": "v1", "hours": 20, "status": "Pending"}])
     approved = dict(base, vos=[{"id": "v1", "hours": 20, "status": "Approved"}])
     # a project manager may submit a VO but not approve it; an executive may
@@ -277,3 +277,148 @@ def test_password_reset_by_email(monkeypatch):
     assert c.post("/api/reset", json={"token": token, "new": "another-password-99"}, headers=H).status_code == 400
     assert c.post("/api/reset", json={"token": "forged", "new": "another-password-99"}, headers=H).status_code == 400
     client("engineer2@demo.example", "brand-new-password-9")
+
+
+def ver(c, coll, doc_id):
+    return c.get("/api/state").json()["versions"][coll].get(doc_id, "none")
+
+
+def put_at(c, coll, doc_id, data, version):
+    return c.put(f"/api/doc/{coll}/{doc_id}", json=data, headers={**H, "X-Base-Version": version})
+
+
+def test_a_stale_save_is_refused_and_returns_the_saved_copy():
+    gm, admin = client("gm@demo.example"), client("admin@test.example", "admin-password-1")
+    p = {"id": "c1", "name": "Shared", "hours": 10, "members": [], "deliverables": []}
+    assert put_at(gm, "projects", "c1", p, "none").status_code == 200
+    assert put_at(admin, "projects", "c1", p, "none").status_code == 409  # created meanwhile
+    v = ver(gm, "projects", "c1")
+    r = put_at(gm, "projects", "c1", {**p, "hours": 20}, v)
+    assert r.status_code == 200 and r.json()["version"] != v
+    late = put_at(admin, "projects", "c1", {**p, "name": "Late"}, v)
+    assert late.status_code == 409 and late.json()["current"]["hours"] == 20 and late.json()["by"]
+    assert admin.delete("/api/doc/projects/c1", headers={**H, "X-Base-Version": v}).status_code == 409
+    assert put_at(admin, "projects", "c1", {**p, "name": "Late", "hours": 20}, late.json()["version"]).status_code == 200
+    # saving after someone deleted it
+    v = ver(gm, "projects", "c1")
+    assert admin.delete("/api/doc/projects/c1", headers={**H, "X-Base-Version": v}).status_code == 200
+    gone = put_at(gm, "projects", "c1", p, v)
+    assert gone.status_code == 409 and gone.json()["current"] is None
+
+
+def test_sync_sends_only_what_changed():
+    gm = client("gm@demo.example")
+    put(gm, "projects", "s1", {"id": "s1", "name": "One", "members": []})
+    full = gm.get("/api/state").json()
+    r = gm.post("/api/sync", json={"known": full["versions"]}, headers=H).json()
+    assert r["data"] == {} and r["versions"] == full["versions"]
+    put(gm, "projects", "s1", {"id": "s1", "name": "Two", "members": []})
+    r = gm.post("/api/sync", json={"known": full["versions"]}, headers=H).json()
+    assert r["data"] == {"projects": {"s1": {"id": "s1", "name": "Two", "members": []}}}
+    gm.delete("/api/doc/projects/s1", headers=H)
+    assert "s1" not in gm.post("/api/sync", json={"known": r["versions"]}, headers=H).json()["versions"]["projects"]
+
+
+def test_people_see_only_their_projects():
+    with db.Session() as s:  # an earlier test changes this password
+        s.query(db.User).filter(db.User.email == "engineer2@demo.example").update({"password_hash": hash_pw(PW)})
+        s.commit()
+    gm, lead, slead, eng1, eng2, hr = (client(f"{n}@demo.example") for n in ("gm", "leader", "str-leader", "engineer1", "engineer2", "hr"))
+    put(gm, "projects", "v1", {"id": "v1", "name": "Arch only", "depts": ["Architecture"], "members": ["arc-01"], "pm": "gm"})
+    put(gm, "projects", "v2", {"id": "v2", "name": "By task", "depts": ["Structural"], "members": []})
+    for pid in ("v1", "v2"):
+        put(gm, "tasks", pid, {"tasks": []})
+
+    def seen(c, coll="projects"):
+        return {k for k in c.get("/api/state").json()["data"][coll] if k in ("v1", "v2")}
+    assert seen(gm) == seen(hr) == {"v1", "v2"}
+    assert seen(lead) == seen(eng1) == {"v1"} and seen(slead) == {"v2"} and seen(eng2) == set()
+    assert seen(eng1, "tasks") == {"v1"} and seen(eng2, "tasks") == set()
+    # hidden projects cannot be written, or probed through a stale save
+    assert put(lead, "tasks", "v2", {"tasks": [{"id": "x", "name": "n"}]}).status_code == 403
+    r = put_at(lead, "tasks", "v2", {"tasks": []}, "none")
+    assert r.status_code == 403 and "current" not in r.json()
+    assert put(lead, "tasks", "v1", {"tasks": [{"id": "x", "name": "n"}]}).status_code == 200
+    # being given a task opens the project
+    put(gm, "tasks", "v2", {"tasks": [{"id": "t", "name": "Check", "assignee": "arc-02"}]})
+    assert seen(eng2) == {"v2"}
+    # time already logged keeps the project's name after leaving it
+    put(eng2, "time", "arc-02", {"seat": "arc-02", "weeks": {"2027-02-07": {"status": "draft", "entries": [{"p": "v1", "h": 2, "date": "2027-02-07"}]}}, "ot": []})
+    assert eng2.get("/api/state").json()["projectNames"] == {"v1": "Arch only"}
+
+
+def test_change_log_and_restore():
+    admin, gm, lead, eng, hr = client("admin@test.example", "admin-password-1"), *(client(f"{n}@demo.example") for n in ("gm", "leader", "engineer1", "hr"))
+    d = [{"name": "A-101", "dept": "Architecture", "status": "Planned"}, {"name": "A-102", "status": "Planned"}]
+    put(gm, "projects", "h1", {"id": "h1", "name": "Logged", "members": [], "deliverables": d})
+    put(gm, "projects", "h1", {"id": "h1", "name": "Logged", "members": [], "deliverables": [{**d[0], "status": "Issued"}]})
+    rows = [r for r in admin.get("/api/history?coll=projects").json()["rows"] if r["doc"] == "h1"]
+    assert [r["action"] for r in rows] == ["changed", "created"] and rows[0]["label"] == "Logged" and rows[0]["by"]
+    assert "deliverables: removed A-102" in rows[0]["summary"] and "status: Planned → Issued" in rows[0]["summary"]
+    assert rows[0]["canRestore"] and not rows[1]["canRestore"]
+    for c in (lead, eng, hr):
+        assert c.get("/api/history").status_code == 403
+    assert gm.get("/api/history").status_code == 200
+    assert gm.post(f"/api/history/{rows[0]['id']}/restore", headers=H).status_code == 403
+    assert admin.post(f"/api/history/{rows[0]['id']}/restore", headers=H).status_code == 200
+    assert len(gm.get("/api/state").json()["data"]["projects"]["h1"]["deliverables"]) == 2
+    # a deleted project comes back
+    gm.delete("/api/doc/projects/h1", headers=H)
+    last = [r for r in admin.get("/api/history?q=logged").json()["rows"] if r["doc"] == "h1"][0]
+    assert last["action"] == "deleted" and admin.post(f"/api/history/{last['id']}/restore", headers=H).status_code == 200
+    assert "h1" in gm.get("/api/state").json()["data"]["projects"]
+    # an unchanged save adds nothing; autosaves by one person make one row
+    n = len(admin.get("/api/history").json()["rows"])
+    put(gm, "projects", "h1", gm.get("/api/state").json()["data"]["projects"]["h1"])
+    assert len(admin.get("/api/history").json()["rows"]) == n
+    for a in (10, 20, 30):
+        put(lead, "entries", "arc-02", {"seat": "arc-02", "periods": {"2027-03": {"vals": {"k": {"a": a}}}}})
+    got = [r for r in admin.get("/api/history?coll=entries").json()["rows"] if r["doc"] == "arc-02"]
+    assert len(got) <= 2 and "empty → 30" in got[0]["summary"]
+    # pay: logged as changed, never readable or restorable
+    put(hr, "pay", "arc-01", {"iv": "SECRETIV", "ct": "SECRETCT"})
+    put(hr, "pay", "arc-01", {"iv": "SECRETIV2", "ct": "SECRETCT2"})
+    r = admin.get("/api/history?coll=pay")
+    assert r.json()["rows"] and "SECRET" not in r.text and not any(x["canRestore"] for x in r.json()["rows"])
+    assert admin.post(f"/api/history/{r.json()['rows'][0]['id']}/restore", headers=H).status_code == 404
+
+
+def test_only_recent_copies_are_kept():
+    gm = client("gm@demo.example")
+    for i in range(35):
+        put(gm, "projects", "k1", {"id": "k1", "name": "Many", "hours": i + 1})
+    with db.Session() as s:
+        rows = s.query(db.DocHistory).filter(db.DocHistory.doc_id == "k1").all()
+        assert len(rows) == 35 and sum(r.before is not None for r in rows) == 30
+
+
+def test_backup_has_no_passwords_or_pay():
+    admin, gm = client("admin@test.example", "admin-password-1"), client("gm@demo.example")
+    put(gm, "projects", "b1", {"id": "b1", "name": "In backup"})
+    assert gm.get("/api/backups").status_code == 403 and gm.get("/api/backups/now").status_code == 403
+    r = admin.get("/api/backups/now")
+    j = r.json()
+    assert j["docs"]["projects"]["b1"]["name"] == "In backup" and len(j["users"]) >= 6
+    assert "password" not in r.text.lower() and "SECRET" not in r.text and "pay" not in j["docs"]
+    days = admin.get("/api/backups").json()["days"]
+    assert days and admin.get("/api/backups/" + days[0]["day"]).json()["docs"]["roster"]
+    assert admin.get("/api/backups/1999-01-01").status_code == 404
+    # the file loads back: a lost project returns
+    import restore
+    gm.delete("/api/doc/projects/b1", headers=H)
+    path = os.path.join(os.environ["TR_DATA_DIR"], "backup.json")
+    json.dump(j, open(path, "w", encoding="utf-8"))
+    assert restore.load(path)[1] == 0
+    assert gm.get("/api/state").json()["data"]["projects"]["b1"]["name"] == "In backup"
+
+
+def test_a_project_holds_thousands_of_drawings():
+    gm = client("gm@demo.example")
+    items = [{"no": f"SEC-ARC-{i:05d}", "title": "General arrangement plan, level and zone " + str(i), "kind": "Drawing", "rev": "R01", "code": "B",
+              "comments": "", "link": "https://example.com/files/drawing-" + str(i), "codeDate": "2027-01-01"} for i in range(5000)]
+    subs = [{"name": f"Submittal {n}", "dept": "Architecture", "items": items[n * 50:n * 50 + 50]} for n in range(100)]
+    assert put(gm, "projects", "big", {"id": "big", "name": "Big", "deliverables": subs}).status_code == 200
+    r = gm.get("/api/state")
+    assert r.headers["content-encoding"] == "gzip"
+    gm.delete("/api/doc/projects/big", headers=H)
+    assert put(gm, "config", "main", {"announcement": "x" * 400_000}).status_code == 413

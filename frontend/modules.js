@@ -99,6 +99,7 @@
     ["templates", "Task templates", "Admin", function () { return is("admin", "executive", "pm"); }],
     ["apptpl", "Appraisal template", "Admin", function () { return is("admin", "executive", "hr"); }],
     ["roleperm", "Side menu by role", "Admin", function () { return is("admin"); }],
+    ["changelog", "Change log and backup", "Admin", function () { return is("admin", "executive"); }],
     ["logins", "Sign-in activity", "Admin", function () { return is("admin"); }]
   ];
   function nav(tabs, c) {
@@ -123,7 +124,7 @@
     list.forEach(function (x) { var h = +x.e.h || 0; tot += h; byDay[x.e.date] = (byDay[x.e.date] || 0) + h; byProj[x.e.p] = (byProj[x.e.p] || 0) + h; });
     var ot = approvedHours(function (x) { return x.seat === c.seatId && x.o && x.date.slice(0, 7) === S.period; }).reduce(function (s, x) { return s + x.o; }, 0);
     return sheet("Monthly timesheet · " + esc(A.plabel(S.period)), tiles([["Logged hours", hrs(tot)], ["Days with entries", Object.keys(byDay).length], ["Approved overtime", hrs(ot)], ["Projects", Object.keys(byProj).length]])
-      + tbl(["Project", "#Hours"], Object.keys(byProj).map(function (p) { return [esc((S.projects[p] || {}).name || "Removed project"), hrs(byProj[p])]; }), "No time entries this month."))
+      + tbl(["Project", "#Hours"], Object.keys(byProj).map(function (p) { return [esc(A.projName(p)), hrs(byProj[p])]; }), "No time entries this month."))
       + sheet("By day", tbl(["Date", "#Hours"], Object.keys(byDay).sort().map(function (d) { return ['<span class="mono">' + esc(d) + '</span>', hrs(byDay[d])]; }), "No time entries this month."));
   };
   var LEAVE_F = [{ k: "type", label: "Type", type: "select", options: ["Annual leave", "Sick leave", "Unpaid leave", "Permission"] }, { k: "from", label: "From", type: "date" }, { k: "to", label: "To", type: "date" }, { k: "reason", label: "Reason", full: true }];
@@ -303,6 +304,52 @@
     return sheet("Sign-in activity · last 200", tbl(["When", "Email", "Result", "Address"], UI.logins.map(function (l) { return ['<span class="mono">' + esc(l.at.replace("T", " ").slice(0, 16)) + '</span>', esc(l.email), l.ok ? chip("Signed in", "good") : chip("Failed", "bad"), '<span class="mono">' + esc(l.ip) + '</span>']; })), btn("Refresh", "logins-refresh"));
   };
   actions["logins-refresh"] = function () { UI.logins = null; };
+
+  /* ---------- change log and backup ---------- */
+  var CL = { projects: "Projects and deliverables", projlog: "Hour justifications", tasks: "Tasks", entries: "KPI results", time: "Timesheets", approvals: "Hour approvals", objectives: "Objectives", okpis: "Objective KPIs", cards: "Job cards", roster: "Seats", employees: "Employees", attendance: "Attendance", leave: "Leave requests", leaveapp: "Leave decisions", appraisals: "Appraisals", delegations: "Delegations", finance: "Budgets and invoices", pay: "Pay (encrypted)", tickets: "Tickets", config: "Settings and rules", users: "Accounts", backup: "Backups" };
+  var CLA = { created: "good", deleted: "bad", restored: "acc" };
+  function clLoad(more) {
+    var f = UI.cl, q = "?coll=" + encodeURIComponent(f.coll) + "&who=" + encodeURIComponent(f.who) + "&q=" + encodeURIComponent(f.q) + (more && f.rows.length ? "&before=" + f.rows[f.rows.length - 1].id : "");
+    var n = f.n = (f.n || 0) + 1;
+    window.TR.api("GET", "/api/history" + q).then(function (r) { if (n !== f.n) return; f.rows = more ? f.rows.concat(r.rows) : r.rows; f.more = r.more; f.people = r.people; f.err = ""; window.TRrender(); }, function (e) { f.rows = f.rows || []; f.err = e.message; window.TRrender(); });
+    if (is("admin") && !more) window.TR.api("GET", "/api/backups").then(function (r) { f.days = r.days; window.TRrender(); }, function () { });
+  }
+  function clWhat(r) {
+    var s = S.roster[r.doc], n = r.label || (s && s.name) || (["projlog", "tasks", "finance"].indexOf(r.coll) >= 0 ? A.projName(r.doc) : "");
+    return '<b>' + esc(n || r.doc) + '</b><span class="t2">' + esc(CL[r.coll] || r.coll) + '</span>';
+  }
+  function when(at) { var d = new Date(at); return A.iso(d) + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+  function names(text) { return esc(text).split("\n").map(function (l) { return l.replace(/\bfo-\d+\b/g, function (id) { return S.roster[id] ? esc(S.roster[id].name) : id; }); }).join("<br>"); }
+  views.changelog = function () {
+    if (!UI.cl) { UI.cl = { coll: "", who: "", q: "", rows: null }; clLoad(); }
+    var f = UI.cl, opt = function (v, l, cur) { return '<option value="' + esc(v) + '"' + (v === cur ? " selected" : "") + '>' + esc(l) + '</option>'; };
+    var h = f.err ? '<div class="note bad">' + esc(f.err) + '</div>' : "";
+    if (is("admin")) h += sheet("Backup", '<div class="pad"><p style="margin-top:0">The platform keeps a copy of all data from before the first change of each day, for 30 days. Download one now and then and keep it outside the platform. The file has every record and the account list, without passwords and without encrypted pay data, so treat it as confidential.</p>' + btn("Download today’s data", "bk-get", { day: "now" }, "pri") + '</div>'
+      + (f.days && f.days.length ? tbl(["Daily copy", "#Records", ""], f.days.slice(0, f.allDays ? 30 : 5).map(function (d) { return ['<span class="mono">' + esc(d.day) + '</span>', d.docs, btn("Download", "bk-get", { day: d.day })]; })) + (f.days.length > 5 && !f.allDays ? '<div class="pad">' + btn("Show all " + f.days.length, "bk-all") + '</div>' : "") : '<div class="empty">The first daily copy is made with the next change.</div>'));
+    h += sheet("Change log", '<div class="filters"><select data-cl="coll" aria-label="Type of record">' + opt("", "All records", f.coll) + Object.keys(CL).map(function (k) { return opt(k, CL[k], f.coll); }).join("") + '</select><select data-cl="who" aria-label="Changed by">' + opt("", "Everyone", f.who) + (f.people || []).map(function (n) { return opt(n, n, f.who); }).join("") + '</select><input type="text" data-cl="q" aria-label="Search the change log" placeholder="Search project, drawing or detail" value="' + esc(f.q) + '"></div>'
+      + (!f.rows ? '<div class="empty">Loading…</div>' : tbl(["When", "Who", "Record", "What changed", ""], f.rows.map(function (r) {
+        return ['<span class="mono">' + when(r.at) + '</span>', esc(r.by), clWhat(r), (r.action === "changed" ? "" : chip(r.action.charAt(0).toUpperCase() + r.action.slice(1), CLA[r.action] || "") + " ") + (r.summary.toLowerCase() === r.action ? "" : '<span class="chg">' + names(r.summary) + '</span>'),
+          r.canRestore ? btn(r.action === "deleted" ? "Bring back" : "Undo", "cl-restore", { id: r.id, confirm: r.action === "deleted" ? "Confirm bring back" : "Put back as before this" }) : ""];
+      }), f.coll || f.who || f.q ? "No changes match these filters." : "No changes recorded yet. Changes are recorded from now on."))
+      + (f.more ? '<div class="pad">' + btn("Show older changes", "cl-more") + '</div>' : "") + (is("admin") ? '<p class="pad hint0" style="margin:0">Undo puts the whole record back to how it was before that change, including anything changed in it later. The undo is logged too, so it can itself be undone.</p>' : ""), btn("Refresh", "cl-refresh"));
+    return h;
+  };
+  actions["cl-refresh"] = function () { UI.cl = null; };
+  actions["cl-more"] = function () { clLoad(true); };
+  actions["bk-all"] = function () { UI.cl.allDays = true; };
+  actions["cl-restore"] = function (d) {
+    window.TR.api("POST", "/api/history/" + d.id + "/restore", {}).then(function () { A.toast("Restored."); window.TR.refresh(); clLoad(); }, function (e) { A.toast("Not restored: " + e.message); });
+  };
+  actions["bk-get"] = function (d) {
+    A.toast("Preparing the file…");
+    window.TR.api("GET", "/api/backups/" + d.day).then(function (j) {
+      var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(j)], { type: "application/json" })); a.download = "widevues-backup-" + j.day + ".json"; document.body.appendChild(a); a.click(); a.remove();
+      A.toast("Backup downloaded.");
+    }, function (e) { A.toast("The backup could not be prepared: " + e.message); });
+  };
+  var clT;
+  document.addEventListener("change", function (ev) { var k = ev.target.dataset && ev.target.dataset.cl; if (k && k !== "q") { UI.cl[k] = ev.target.value; clLoad(); } });
+  document.addEventListener("input", function (ev) { if (ev.target.dataset && ev.target.dataset.cl === "q") { UI.cl.q = ev.target.value; clearTimeout(clT); clT = setTimeout(function () { clLoad(); }, 400); } });
 
   /* ---------- wiring ---------- */
   document.addEventListener("click", function (ev) {

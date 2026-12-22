@@ -56,7 +56,7 @@ DB_PASSWORD=... ADMIN_EMAIL=you@example.com ADMIN_PASSWORD=... docker compose up
 | `TR_SECRET_KEY` | Session signing key. If not set, a random key is generated and saved in the data folder. |
 | `TR_DATA_DIR` | Folder for the local database and the generated key. |
 
-Tests: `cd backend && python -m pytest` (8 tests covering sign-in, permissions by role, timesheet and leave locking,
+Tests: `cd backend && python -m pytest` (covers sign-in, simultaneous edits, project visibility, change log, backup, permissions by role, timesheet and leave locking,
 pay encryption rules, finance privacy, tickets, delegation, objectives and user management).
 
 ## Deploying on Vercel
@@ -130,12 +130,27 @@ never reach the server unencrypted. Download the template there to get one row p
 | Fill KPIs and approve hours for own reporting line | | ✓ | ✓ | | all | | | all |
 | Create and edit projects, deliverables, codes | | | ✓ | ✓ | ✓ | | | ✓ |
 | Objectives and deduction rules | own progress | own progress | own progress | | ✓ | | | ✓ |
+| See projects, tasks and the year plan | own | department's | all | all | all | all | all | all |
+| Change log | | | | | view | | | view, undo, backup |
 | Read all KPI results | | | | | ✓ | ✓ | | ✓ |
 | Read all hours | | | | | ✓ | ✓ | ✓ | ✓ |
 | Manage accounts and seats | | | | | | ✓ | | ✓ |
 
 Nobody approves their own hours. KPI results are filled by the person's manager; only the top seat records
 its own. Only an Admin can grant the Admin role. The rules live in `backend/app/perms.py`.
+
+An engineer's own projects are those they are a member or the manager of, or have a task on. A team leader sees every
+project their department works on, and those their people are on. A seat marked `management` sees all.
+
+## Simultaneous edits, change log and backup
+
+- Every record has a version. A save says which version it started from; if somebody saved in between, the server
+  answers 409 with the saved copy and the browser combines the two. Only where both people changed the same detail
+  does it ask which to keep.
+- `doc_history` logs who changed what and when, with the last 30 restorable copies of each record
+  (Admin > Change log and backup). Pay stays encrypted and is logged only as changed.
+- `daily_copies` holds a copy of all data from before the first change of each day, for 30 days. They live in the same
+  database, so also download a backup file regularly and keep it elsewhere. `backend/restore.py` loads one back.
 
 ## Security notes
 
@@ -155,7 +170,7 @@ its own. Only an Admin can grant the Admin role. The rules live in `backend/app/
 | Executive | Company KPIs, executive dashboard and project portfolio, department analytics, resource allocation |
 | Financial | Project budgets and actual labour cost, invoices and payments, cash flow, hourly rates and overhead |
 | HR | Employees (seat, record and pay), attendance upload, payroll with CSV export, overtime analytics |
-| Admin | Users, companies/departments/positions, task templates, appraisal template, menu permissions per role, sign-in activity |
+| Admin | Users, companies/departments/positions, task templates, appraisal template, menu permissions per role, change log and backup, sign-in activity |
 
 KPI rules follow the job cards: higher-is-better scores result ÷ target capped at 120%, lower-is-better scores
 target ÷ result, a zero target scores only at zero, and Yes/No KPIs score 100% or 0%. Quarterly, semi-annual and

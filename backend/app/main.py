@@ -8,14 +8,19 @@ import time
 import bcrypt
 import jwt
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import IntegrityError
 
-from . import db, perms
+from . import db, history, perms
 from .db import Doc, Session, User
 
 COOKIE = "tr_session"
 TOKEN_HOURS = 12
 MAX_BODY = 300_000
+# one project holds all its submittals and drawings: about 5,000 drawings fit
+MAX_DOC = {"projects": 1_500_000, "tasks": 600_000}
 ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,80}$")
 EMAIL_RE = re.compile(r"^[^@\s]{1,100}@[^@\s]{1,100}\.[^@\s]{1,20}$")
 FRONTEND = os.environ.get("TR_FRONTEND_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "frontend")
@@ -37,6 +42,7 @@ def secret_key():
 
 SECRET = secret_key()
 app = FastAPI(title="Traker", docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(GZipMiddleware, minimum_size=2000)
 
 
 def hash_pw(pw):
@@ -292,24 +298,51 @@ async def change_password(request: Request, response: Response, u: User = Depend
 
 
 # ---------- data ----------
+def readable(s, u: User):
+    """The documents this user may read, their versions, and the names of projects they logged time on but cannot open."""
+    everything, versions = db.load_all(s)
+    ctx = {k: everything.get(k, {}) for k in ("roster", "delegations", "projects", "tasks")}
+    out, vers = {}, {}
+    for coll in perms.COLLECTIONS:
+        out[coll] = {k: v for k, v in everything.get(coll, {}).items() if perms.can_read(u, coll, k, ctx, v)}
+        vers[coll] = {k: versions[coll][k] for k in out[coll]}
+    names = {}
+    if ctx.get("visible") is not None:
+        for t in out["time"].values():
+            for e in [e for w in (t.get("weeks") or {}).values() for e in w.get("entries") or []] + (t.get("ot") or []):
+                pid = e.get("p")
+                if pid in ctx["projects"] and pid not in ctx["visible"]:
+                    names[pid] = ctx["projects"][pid].get("name", "")
+    return out, vers, names
+
+
 @app.get("/api/state")
 def state(u: User = Depends(current_user)):
     if u.must_change:
         raise HTTPException(403, "Change your password first")
     with Session() as s:
-        ctx = load_ctx(s)
-        out = {}
-        for coll in perms.COLLECTIONS:
-            docs = ctx[coll] if coll in ctx else db.load_collection(s, coll)
-            out[coll] = {k: v for k, v in docs.items() if perms.can_read(u, coll, k, ctx, v)}
-    return {"me": me_json(u), "data": out}
+        data, versions, names = readable(s, u)
+    return {"me": me_json(u), "data": data, "versions": versions, "projectNames": names}
+
+
+@app.post("/api/sync")
+async def sync(request: Request, u: User = Depends(current_user)):
+    """As /api/state, but sends only the documents that differ from the versions the browser already holds."""
+    if u.must_change:
+        raise HTTPException(403, "Change your password first")
+    known = (await body_json(request, 2_000_000)).get("known") or {}
+    with Session() as s:
+        data, versions, names = readable(s, u)
+    data = {c: {k: v for k, v in docs.items() if (known.get(c) or {}).get(k) != versions[c][k]} for c, docs in data.items()}
+    return {"data": {c: d for c, d in data.items() if d}, "versions": versions, "projectNames": names}
 
 
 RELATED = {"time": "approvals", "leave": "leaveapp"}
 
 
-def load_ctx(s):
-    return {"roster": db.load_collection(s, "roster"), "delegations": db.load_collection(s, "delegations")}
+def load_ctx(s, coll=""):
+    need = ["roster", "delegations"] + (["projects", "tasks"] if coll in perms.BY_PROJECT else [])
+    return {c: db.load_collection(s, c) for c in need}
 
 
 def check_target(coll, doc_id):
@@ -317,32 +350,57 @@ def check_target(coll, doc_id):
         raise HTTPException(404, "Not found")
 
 
+def conflict(s, u, coll, doc_id, row, ctx):
+    """409: the record changed after this browser loaded it. Sends the saved copy so the browser can combine the two."""
+    out = {"detail": "Someone else changed this record after you opened it", "version": "none", "current": None, "by": "", "at": ""}
+    if row:
+        data = json.loads(row.data)
+        if not perms.can_read(u, coll, doc_id, ctx, data):
+            raise HTTPException(403, "Your role does not allow this change")
+        who = s.get(User, row.updated_by) if row.updated_by else None
+        out.update(version=db.version_of(row.updated_at), current=data, by=who.name if who else "", at=row.updated_at.isoformat() + "Z")
+    return JSONResponse(out, status_code=409)
+
+
 @app.put("/api/doc/{coll}/{doc_id}")
 async def put_doc(coll: str, doc_id: str, request: Request, u: User = Depends(current_user)):
     check_target(coll, doc_id)
     if u.must_change:
         raise HTTPException(403, "Change your password first")
-    new = await body_json(request)
+    new = await body_json(request, MAX_DOC.get(coll, MAX_BODY))
+    base = request.headers.get("x-base-version")
     with Session() as s:
-        old = db.get_doc(s, coll, doc_id)
+        row = db.lock_doc(s, coll, doc_id)
+        ctx = load_ctx(s, coll)
+        if base is not None and base != db.version_of(row.updated_at if row else None):
+            return conflict(s, u, coll, doc_id, row, ctx)
+        old = json.loads(row.data) if row else None
         related = db.get_doc(s, RELATED[coll], doc_id) if coll in RELATED else None
-        if not perms.can_write(u, coll, doc_id, new, old, load_ctx(s), related):
+        if not perms.can_write(u, coll, doc_id, new, old, ctx, related):
             raise HTTPException(403, "Your role does not allow this change")
-        db.put_doc(s, coll, doc_id, new, u.id)
-        s.commit()
-    return {"ok": True}
+        try:
+            version = db.put_doc(s, coll, doc_id, new, u)
+            s.commit()
+        except IntegrityError:  # two people created the same record at the same moment
+            s.rollback()
+            return conflict(s, u, coll, doc_id, s.get(Doc, (coll, doc_id)), ctx)
+    return {"ok": True, "version": version}
 
 
 @app.delete("/api/doc/{coll}/{doc_id}")
-def delete_doc(coll: str, doc_id: str, u: User = Depends(current_user)):
+def delete_doc(coll: str, doc_id: str, request: Request, u: User = Depends(current_user)):
     check_target(coll, doc_id)
+    base = request.headers.get("x-base-version")
     with Session() as s:
-        old = db.get_doc(s, coll, doc_id)
-        if old is None:
+        row = db.lock_doc(s, coll, doc_id)
+        if row is None:
             return {"ok": True}
-        if u.must_change or not perms.can_write(u, coll, doc_id, None, old, load_ctx(s)):
+        ctx = load_ctx(s, coll)
+        if base is not None and base != db.version_of(row.updated_at):
+            return conflict(s, u, coll, doc_id, row, ctx)
+        if u.must_change or not perms.can_write(u, coll, doc_id, None, json.loads(row.data), ctx):
             raise HTTPException(403, "Your role does not allow this change")
-        s.delete(s.get(Doc, (coll, doc_id)))
+        db.delete_doc(s, row, u)
         s.commit()
     return {"ok": True}
 
@@ -365,7 +423,7 @@ async def load_seed(request: Request, u: User = Depends(current_user)):
             for doc_id, data in docs.items():
                 if not ID_RE.match(str(doc_id)) or not isinstance(data, dict):
                     raise HTTPException(400, f"Bad entry in {coll}: {str(doc_id)[:40]}")
-                db.put_doc(s, coll, doc_id, data, u.id)
+                db.put_doc(s, coll, doc_id, data, u, action="loaded from file")
             counts[coll] = len(docs)
         if not counts["roster"] and not counts["cards"]:
             raise HTTPException(400, "The file has no seats or KPI cards")
@@ -422,6 +480,7 @@ async def create_user(request: Request, actor: User = Depends(user_admin)):
         pw = temp_password()
         x = User(email=email, name=name, password_hash=hash_pw(pw), role=data["role"], seat=str(data.get("seat") or ""))
         s.add(x)
+        db.log(s, "users", email, "created", actor, f"Account created as {perms.ROLES[x.role]}", name)
         s.commit()
         return {"user": user_json(x), "tempPassword": pw}
 
@@ -436,6 +495,7 @@ async def update_user(uid: int, request: Request, actor: User = Depends(user_adm
         if actor.role != "admin" and x.role == "admin":
             raise HTTPException(403, "Only an Admin can change an Admin account")
         check_user_fields(actor, data, s, x)
+        was = {"name": x.name, "role": perms.ROLES.get(x.role, x.role), "job card": x.seat or "", "active": x.active}
         if x.id == actor.id and (data.get("active") is False or data.get("role") not in (None, x.role)):
             raise HTTPException(400, "You cannot deactivate yourself or change your own role")
         if "name" in data and str(data["name"]).strip():
@@ -461,6 +521,12 @@ async def update_user(uid: int, request: Request, actor: User = Depends(user_adm
             pw = temp_password()
             x.password_hash, x.must_change, x.pw_version = hash_pw(pw), True, x.pw_version + 1
             out["tempPassword"] = pw
+        done = [f"{k}: {was[k] if was[k] != '' else 'none'} → {v if v != '' else 'none'}" for k, v in
+                {"name": x.name, "role": perms.ROLES.get(x.role, x.role), "job card": x.seat or "", "active": x.active}.items() if v != was[k]]
+        done += ["Temporary password issued"] if out.get("tempPassword") else []
+        done += ["Password reset link emailed"] if out.get("emailed") else []
+        if done:
+            db.log(s, "users", x.email, "changed", actor, "\n".join(done), x.name)
         s.commit()
         out["user"] = user_json(x)
         return out
@@ -473,6 +539,92 @@ def logins(u: User = Depends(current_user)):
     with Session() as s:
         rows = s.query(db.LoginLog).order_by(db.LoginLog.id.desc()).limit(200)
         return {"logins": [{"email": r.email, "ok": r.ok, "ip": r.ip, "at": r.at.isoformat()} for r in rows]}
+
+
+# ---------- change log and backup ----------
+def admin_only(u: User = Depends(current_user)) -> User:
+    if u.role != "admin" or u.must_change:
+        raise HTTPException(403, "Only an Admin can do this")
+    return u
+
+
+@app.get("/api/history")
+def change_log(coll: str = "", who: str = "", q: str = "", before: int = 0, u: User = Depends(current_user)):
+    if u.role not in ("admin", "executive") or u.must_change:
+        raise HTTPException(403, "Only Admin and Executive Management can see the change log")
+    H = db.DocHistory
+    with Session() as s:
+        rows = s.query(H.id, H.collection, H.doc_id, H.label, H.action, H.summary, H.user_name, H.at, H.before.isnot(None))
+        if coll:
+            rows = rows.filter(H.collection == coll)
+        if who:
+            rows = rows.filter(H.user_name == who)
+        if q.strip():
+            text = q.strip()[:80]
+            rows = rows.filter(H.label.icontains(text, autoescape=True) | H.summary.icontains(text, autoescape=True) | H.doc_id.icontains(text, autoescape=True))
+        if before:
+            rows = rows.filter(H.id < before)
+        rows = rows.order_by(H.id.desc()).limit(101).all()
+        people = sorted(n for (n,) in s.query(H.user_name).distinct())
+        return {"rows": [{"id": r[0], "coll": r[1], "doc": r[2], "label": r[3], "action": r[4], "summary": r[5], "by": r[6], "at": r[7].isoformat() + "Z",
+                          "canRestore": bool(r[8]) and u.role == "admin" and not history.is_secret(r[1], r[2])} for r in rows[:100]],
+                "more": len(rows) > 100, "people": people}
+
+
+@app.post("/api/history/{hid}/restore")
+def restore(hid: int, u: User = Depends(admin_only)):
+    """Put a document back to how it was before the chosen change. The restore is itself logged, so it can be undone."""
+    with Session() as s:
+        h = s.get(db.DocHistory, hid)
+        if not h or not h.before or h.collection not in perms.COLLECTIONS or history.is_secret(h.collection, h.doc_id):
+            raise HTTPException(404, "There is no saved copy for this change")
+        back = json.loads(history.unpack(h.before))
+        row = db.lock_doc(s, h.collection, h.doc_id)
+        old = json.loads(row.data) if row else None
+        related = db.get_doc(s, RELATED[h.collection], h.doc_id) if h.collection in RELATED else None
+        if h.collection == "time":
+            allowed = not perms._time_locked(old, back, related)
+        elif h.collection == "leave":
+            allowed = not perms._leave_locked(old, back, related)
+        elif h.collection in ("projlog", "tickets"):
+            allowed = True  # normally append-only; an Admin may put back an earlier copy
+        else:
+            allowed = perms.can_write(u, h.collection, h.doc_id, back, old, load_ctx(s, h.collection))
+        if not allowed:
+            raise HTTPException(403, "This copy cannot be restored: it holds approved records, or your own results")
+        db.put_doc(s, h.collection, h.doc_id, back, u, action="restored")
+        s.commit()
+    return {"ok": True}
+
+
+def backup_file(s, docs, day):
+    """Everything except encrypted pay data and password hashes."""
+    docs = {c: {k: v for k, v in d.items() if not history.is_secret(c, k)} for c, d in docs.items() if c != "pay"}
+    users = [{k: v for k, v in user_json(x).items() if k not in ("mustChange", "lastLogin")} for x in s.query(User).order_by(User.id)]
+    return {"app": "WIDEVUES", "day": day, "docs": docs, "users": users}
+
+
+@app.get("/api/backups")
+def list_backups(u: User = Depends(admin_only)):
+    with Session() as s:
+        rows = s.query(db.DailyCopy.day, db.DailyCopy.at, db.DailyCopy.docs).order_by(db.DailyCopy.day.desc())
+        return {"days": [{"day": d, "at": at.isoformat() + "Z", "docs": n} for d, at, n in rows]}
+
+
+@app.get("/api/backups/{day}")
+def download_backup(day: str, u: User = Depends(admin_only)):
+    with Session() as s:
+        if day == "now":
+            docs = db.load_all(s)[0]
+        else:
+            c = s.get(db.DailyCopy, day)
+            if not c:
+                raise HTTPException(404, "There is no copy for that day")
+            docs = json.loads(history.unpack(c.data))
+        out = backup_file(s, docs, history.today() if day == "now" else day)
+        db.log(s, "backup", day, "downloaded", u, "Backup file downloaded")
+        s.commit()
+    return out
 
 
 @app.get("/api/health")

@@ -20,7 +20,10 @@ ROLES = {
 COLLECTIONS = ["roster", "cards", "entries", "time", "approvals", "projects", "config", "objectives", "okpis",
                "employees", "pay", "attendance", "leave", "leaveapp", "tasks", "finance", "tickets", "appraisals",
                "delegations", "projlog"]
-OPEN_READ = {"roster", "cards", "projects", "projlog", "objectives", "okpis", "employees", "tasks", "delegations"}
+OPEN_READ = {"roster", "cards", "objectives", "okpis", "employees", "delegations"}
+# keyed by project id: read only by people who may see that project
+BY_PROJECT = {"projects", "projlog", "tasks"}
+ALL_PROJECTS = {"admin", "executive", "pm", "doc_control", "hr", "accountant"}
 # who, besides the person and their managers, reads each personal collection
 PERSONAL = {
     "entries": {"admin", "executive", "hr"},
@@ -74,6 +77,40 @@ def scope(user, ctx):
     return out
 
 
+def sees_all_projects(user, ctx):
+    return user.role in ALL_PROJECTS or (ctx["roster"].get(user.seat or "") or {}).get("role") == "management"
+
+
+def visible_projects(user, ctx):
+    """Ids of the projects this user may open; None means every project.
+
+    An engineer sees the projects they are a member or the manager of, or have a task on. A team leader also
+    sees every project their department works on, and those the people under them are on.
+    """
+    if sees_all_projects(user, ctx):
+        return None
+    if not user.seat:
+        return set()
+    roster, under = ctx["roster"], scope(user, ctx)
+    own = roster.get(user.seat) or {}
+    leads = user.role in LEADS or own.get("role") == "leader" or bool(under)
+    people = under | {user.seat}
+    teams = {(roster.get(s) or {}).get("team") for s in people} - {None, ""} if leads else set()
+    out = set()
+    for pid, p in (ctx.get("projects") or {}).items():
+        if (p.get("pm") in people or people & set(p.get("members") or []) or teams & set(p.get("depts") or [])
+                or any(d.get("dept") in teams for d in p.get("deliverables") or [])
+                or any(k.get("assignee") in people for k in ((ctx.get("tasks") or {}).get(pid) or {}).get("tasks") or [])):
+            out.add(pid)
+    return out
+
+
+def sees_project(user, pid, ctx):
+    if "visible" not in ctx:
+        ctx["visible"] = visible_projects(user, ctx)
+    return ctx["visible"] is None or pid in ctx["visible"]
+
+
 def _ticket_handler(user, ticket, ctx):
     if user.role in ("admin", "executive"):
         return True
@@ -89,6 +126,8 @@ def _ticket_handler(user, ticket, ctx):
 def can_read(user, coll, doc_id, ctx, data=None):
     if coll in OPEN_READ:
         return True
+    if coll in BY_PROJECT:
+        return sees_project(user, doc_id, ctx)
     if coll == "config":
         return doc_id != "finance" or user.role in FINANCE_READ
     if coll == "pay":
@@ -153,6 +192,8 @@ def _manages(user, doc_id, ctx, own_ok=False):
 def can_write(user, coll, doc_id, new, old, ctx, related=None):
     """`new` is None for a delete. `related` is the matching approvals/leaveapp document."""
     role = user.role
+    if coll in BY_PROJECT and not sees_project(user, doc_id, ctx):
+        return False
     if coll in ("roster", "cards", "employees", "attendance"):
         return role in ("admin", "hr")
     if coll == "pay":

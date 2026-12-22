@@ -4,7 +4,7 @@
   var A = window.TRapp, S = window.TRstate, X = window.MODX, esc = A.esc, hrs = A.hrs;
   var views = X.views, actions = X.actions, UI = X.UI, is = X.is, money = X.money, clone = X.clone, sheet = X.sheet, btn = X.btn, tiles = X.tiles, tbl = X.tbl, form = X.form, read = X.read, put = X.put, chip = X.chip, $ = X.$;
   function mono(v) { return '<span class="mono">' + esc(v == null ? "" : v) + '</span>'; }
-  function pname(id) { var p = S.projects[id]; return p ? p.name : "Removed project"; }
+  function pname(id) { return A.projName(id); }
   function projSelect(key) {
     var list = A.projects(); if (!UI.f[key] || !S.projects[UI.f[key]]) UI.f[key] = list.length ? list[0].id : "";
     return '<select data-pick="' + key + '" aria-label="Project">' + list.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === UI.f[key] ? " selected" : "") + '>' + esc((p.code ? p.code + " · " : "") + p.name) + '</option>'; }).join("") + '</select>';

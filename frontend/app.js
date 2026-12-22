@@ -72,8 +72,12 @@ function pendingClaims(c){var out=[];for(var u in S.claims){var cl=S.claims[u];i
 
 /* ---------- writes ---------- */
 var chain=Promise.resolve();
-function write(fn,okMsg){chain=chain.then(fn).then(function(){if(okMsg)toast(okMsg)},function(e){
-  toast(e&&e.code==="invalid_argument"?"Not saved: your access level does not allow this change.":e&&e.code==="quota_exceeded"?"Not saved: the tracker's storage is full.":"Not saved. Check your connection and try again.")});return chain}
+/* `mark` is what the person was looking at when they made the change (default: the latest loaded). The save is compared with it,
+   so a change somebody else saved in the meantime is combined or shown, never overwritten. */
+function write(fn,okMsg,mark){var m=mark||(S.db&&S.db.mark?S.db.mark():null);
+  chain=chain.then(function(){if(S.db&&S.db.use)S.db.use(m);return fn()}).then(function(){if(okMsg)toast(okMsg)},function(e){var c=e&&e.code;
+  toast(c==="invalid_argument"?"Not saved: your access level does not allow this change.":c==="too_large"?"Not saved: this record is too large. Split the project, or remove old revisions from it.":c==="conflict"?"Not saved: "+(e.by||"someone else")+" changed this after you opened it. The screen now shows the latest; check it and try again.":c==="quota_exceeded"?"Not saved: the tracker's storage is full.":"Not saved. Check your connection and try again.")})
+  .then(function(){if(S.db&&S.db.use)S.db.use(null)});return chain}
 var toastT;function toast(m){var t=$("#toast");t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(function(){t.hidden=true},4200)}
 function saveEntry(seatId,status,quiet){var c=ctx();if(!canFill(c,seatId))return;
   var seat=S.roster[seatId],uid=uidOfSeat(seatId),periods=clone((docOf(seatId)||{}).periods);
@@ -84,7 +88,8 @@ function saveEntry(seatId,status,quiet){var c=ctx();if(!canFill(c,seatId))return
   periods[S.period]={vals:vals,status:status,by:S.me.id,at:new Date().toISOString()};
   S.dirty=false;
   var path=uid?"entries/"+uid:"staged/"+seatId;
-  return write(function(){return S.db.doc(path).set({seat:seatId,periods:periods})},quiet?"":status==="final"?"Finalised. "+seat.name+" can now see the result.":"Draft saved.")}
+  var typed=S.draft,dk=S.draftKey;
+  return write(function(){return S.db.doc(path).set({seat:seatId,periods:periods}).catch(function(e){if(S.draftKey===dk&&!S.dirty){S.draft=typed;S.dirty=true;render()}throw e})},quiet?"":status==="final"?"Finalised. "+seat.name+" can now see the result.":"Draft saved.",S.draftMark)}
 /* Results filled before a person had an account are kept under the seat; move them once the account is linked. */
 function moveStaged(){if(!S.db||!S.me.canEdit)return;Object.keys(S.staged).forEach(function(id){var uid=uidOfSeat(id);if(!uid||S.moved[id])return;S.moved[id]=true;
   var periods=clone(S.staged[id].periods),mine=clone((S.entries[uid]||{}).periods);for(var p in mine)periods[p]=mine[p];
@@ -95,7 +100,7 @@ function allLoaded(){return COLS.every(function(k){return S.loaded[k]})}
 function render(){
   var ae=document.activeElement;
   if(ae&&$("#view").contains(ae)&&(ae.tagName==="TEXTAREA"||(ae.tagName==="INPUT"&&!/^(checkbox|radio|button|submit|range)$/.test(ae.type)))){S.pending=true;return}
-  S.pending=false;
+  S.pending=false;S.typing=false;
   var c=ctx();
   $("#p-label").textContent=plabel(S.period);
   $("#p-prev").disabled=S.period<=FIRST;$("#p-next").disabled=S.period>=curPeriod();
@@ -215,7 +220,7 @@ function detail(c){
   var s=S.sel&&S.roster[S.sel];if(!s||!inScope(c,s.id)||s.vacant)return "";
   var st=statusOf(s.id,S.period),e=entryOf(s.id,S.period),fill=canFill(c,s.id),editable=fill&&st!=="final";
   var key=s.id+"|"+S.period;
-  if(S.draftKey!==key||!S.dirty){S.draft=clone(e&&e.vals);S.draftKey=key;S.dirty=false}
+  if(S.draftKey!==key||!S.dirty){S.draft=clone(e&&e.vals);S.draftKey=key;S.dirty=false;S.draftMark=S.db&&S.db.draftMark?S.db.draftMark():null}
   var vals=editable?S.draft:((e&&e.vals)||{}),sc=score(s,vals,S.period);
   var h='<section class="sheet" id="detail"><h2>'+(editable?"Fill KPIs":"Results")+'<span class="sp"></span><button class="btn sm" data-open="">Close</button></h2>'+titleBlock(s,st,sc)+kpiRows(s,vals,editable);
   if(editable){var due=kpisOf(s).filter(function(k){return isDue(k,S.period)}),done=due.filter(function(k){var v=S.draft[k.k];return v&&v.a!=null&&!isNaN(v.a)}).length;
@@ -299,7 +304,11 @@ function wkShift(w,n){return iso(wkDay(w,7*n))}
 function wkLabel(w){var s=wkDay(w,0),e=wkDay(w,6);return s.getDate()+" "+MON[s.getMonth()]+" – "+e.getDate()+" "+MON[e.getMonth()]+" "+e.getFullYear()}
 S.week=wkStart(new Date());
 function cfg(){var c=S.config.main||{};return {c:c.cPenalty==null?2:+c.cPenalty,b:c.bimPenalty==null?3:+c.bimPenalty,wh:c.weekHours==null?40:+c.weekHours}}
-function projects(){return Object.keys(S.projects).map(function(k){return S.projects[k]}).filter(Boolean).sort(function(a,b){return String(a.name).localeCompare(String(b.name))})}
+/* The server sends each person only their projects (backend/app/perms.py visible_projects). While an Admin previews
+   someone, the same rule is applied here, so the preview matches what that person gets. */
+function seesProject(id,pr){var s=S.roster[id];if(!s||s.role==="management")return true;var ppl=[s].concat(s.role==="leader"?descendants(id):[]),ids=ppl.map(function(x){return x.id}),teams=s.role==="leader"?ppl.map(function(x){return x.team}):[];
+  return ids.indexOf(pr.pm)>=0||(pr.members||[]).some(function(m){return ids.indexOf(m)>=0})||(pr.depts||[]).some(function(d){return teams.indexOf(d)>=0})||(pr.deliverables||[]).some(function(d){return d.dept&&teams.indexOf(d.dept)>=0})||((S.tasks[pr.id]||{}).tasks||[]).some(function(k){return ids.indexOf(k.assignee)>=0})}
+function projects(){return Object.keys(S.projects).map(function(k){return S.projects[k]}).filter(function(pr){return pr&&(!S.viewAs||seesProject(S.viewAs,pr))}).sort(function(a,b){return String(a.name).localeCompare(String(b.name))})}
 function onProject(pr,id){return (pr.members||[]).indexOf(id)>=0||pr.pm===id}
 
 /* A drawing coded C counts against the department's team leader and every member of that department on the project.
@@ -332,7 +341,7 @@ var OSTC={pending:["Pending","warn"],approved:["Approved","good"],rejected:["Rej
 function used(pid){var n=0,o=0;for(var u in S.approvals){var a=S.approvals[u]||{},w=a.weeks||{};for(var k in w){var x=w[k];if(x.status==="approved"&&x.totals&&x.totals[pid])n+=+x.totals[pid].n||0}
   var ot=a.ot||{};for(var id in ot){if(ot[id].status==="approved"&&ot[id].p===pid)o+=+ot[id].h||0}}return {n:n,o:o,charged:n+2*o}}
 function myProjects(seatId){return projects().filter(function(pr){return pr.status!=="closed"&&onProject(pr,seatId)})}
-function pname(id){var p=S.projects[id];return p?p.name:"Removed project"}
+function pname(id){var p=S.projects[id];return p?p.name:(window.TR&&window.TR.projectNames[id])||"Removed project"}
 function weekNav(){return '<span class="period"><button class="btn sm" data-wk="-1" aria-label="Previous week">‹</button><span style="min-width:150px">'+esc(wkLabel(S.week))+'</span><button class="btn sm" data-wk="1" aria-label="Next week"'+(S.week>=wkStart(new Date())?" disabled":"")+'>›</button></span>'}
 function dayBoxes(tot){var today=iso(new Date());return '<div class="days">'+wkDates(S.week).map(function(d,i){return '<div class="'+(d===today?"today":"")+'"><span class="lbl">'+DAYS[i]+'</span>'+wkDay(S.week,i).getDate()+' '+MON[wkDay(S.week,i).getMonth()]+'<div class="big" style="font-size:18px">'+hrs(tot.day[i])+'h</div></div>'}).join("")+'</div>'}
 function entryTable(entries,editable){
@@ -601,7 +610,8 @@ function saveProject(){var c=ctx();collectForm();var p=S.pedit;if(!p)return;
     issues:(p.issues||[]).filter(function(x){return String(x.note||"").trim()}).map(function(x){return {date:x.date||today,note:x.note.trim()}}),
     updatedBy:S.me.id,updatedAt:new Date().toISOString()};
   S.pedit=null;S.psel=doc.id;
-  write(function(){return S.db.doc("projects/"+doc.id).set(doc)},"Project saved.")}
+  /* if the save fails, reopen the form with everything that was typed */
+  write(function(){return S.db.doc("projects/"+doc.id).set(doc).catch(function(e){if(!S.pedit){S.pedit=p;render()}throw e})},"Project saved.",S.pmark)}
 
 /* ----- Hours tab: budget by department, alerts and justifications ----- */
 function budgetBlock(c,pr){
@@ -691,7 +701,7 @@ function importDeliverables(k){var inp=$("#dimp-"+k),f=inp&&inp.files&&inp.files
   (window.PAYX.readSheets?window.PAYX.readSheets(f):window.PAYX.readSheet(f).then(function(r){return [r]})).then(function(sheets){var list=null;sheets.some(function(rows){list=sheetSubmittals(rows)||sheetDeliverables(rows);return list&&list.length});
     if(!list){toast("No header row found. The sheet needs a “Deliverable” (or “Drawing title” / “Document”) column and a “Department” or “Due date” column in its first 40 rows. Download the template to see the layout.");return}
     if(!list.length){toast("The sheet has no deliverable rows.");return}
-    if(list.length>500){toast("That sheet has "+list.length+" rows; import up to 500 at a time.");return}
+    if(list.length>2000){toast("That sheet has "+list.length+" submittals; import up to 2,000 at a time.");return}
     var noDept=list.filter(function(d){return !d.dept}).length,msg=list.length+(list.some(function(d){return d.sub})?" submittal":" deliverable")+(list.length>1?"s":"")+" imported"+(noDept?" ("+noDept+" without a recognised department)":"")+".";
     if(k==="pf"){collectForm();S.pedit.deliverables=(S.pedit.deliverables||[]).filter(function(d){return String(d.name||"").trim()}).concat(list);render();toast(msg+" Press “Save project” at the bottom to keep them.");return}
     var pr=k==="gd"?S.projects[($("#gd-imp-p")||{}).value]:S.psel&&S.projects[S.psel];if(!pr){toast(k==="gd"?"Choose the project to upload into.":"Open the project first.");return}
@@ -716,8 +726,8 @@ function projClick(t,d){
   if(d.tapp){var n=$("#tnote")?$("#tnote").value:"";if(d.tapp==="returned"&&!n.trim()){toast("Add a comment so the engineer knows what to correct.");return true}approveTime(S.tsel,d.tapp,n);return true}
   if(d.popen!==undefined){S.psel=d.popen||null;S.dedit=null;render();var e2=$("#pdetail");if(e2)e2.scrollIntoView({block:"start"});return true}
   if(d.pdel){delProject(t,d.pdel);return true}
-  if(d.pnew){S.pedit={_new:true,id:"p"+Date.now().toString(36),name:"",code:"",scope:"",depts:[],hours:"",deptHours:{},pm:"",start:"",days:"",end:"",status:"active",members:[],deliverables:[],issues:[],vos:[]};render();return true}
-  if(d.pedit){var pr=S.projects[d.pedit];if(pr){S.pedit=clone(pr);S.pedit.deliverables=S.pedit.deliverables||[];S.pedit.issues=S.pedit.issues||[];render()}return true}
+  if(d.pnew){S.pmark=null;S.pedit={_new:true,id:"p"+Date.now().toString(36),name:"",code:"",scope:"",depts:[],hours:"",deptHours:{},pm:"",start:"",days:"",end:"",status:"active",members:[],deliverables:[],issues:[],vos:[]};render();return true}
+  if(d.pedit){var pr=S.projects[d.pedit];if(pr){S.pedit=clone(pr);S.pmark=S.db.mark?S.db.mark():null;S.pedit.deliverables=S.pedit.deliverables||[];S.pedit.issues=S.pedit.issues||[];render()}return true}
   if(d.padd){collectForm();S.pedit[d.padd].push(d.padd==="issues"?{date:iso(new Date()),note:""}:{name:"",dept:"",due:"",status:"Planned"});render();return true}
   if(d.prem){collectForm();S.pedit[d.prem].splice(+d.idx,1);render();return true}
   if(d.psave){saveProject();return true}
@@ -747,9 +757,11 @@ function delivKpi(team,period,onlyProject){var r={coded:0,ok:0,c:0,issued:0,onti
       if(its.length)its.forEach(function(x){r.coded++;if(x.code==="A"||x.code==="B")r.ok++;if(isBad(x.code))r.c++});else{r.coded++;if(d.code==="A"||d.code==="B")r.ok++;if(isBad(d.code))r.c++}}
     if(d.status==="Issued"&&d.issued&&(!period||String(d.issued).slice(0,7)===period)){r.issued++;if(!d.due||d.issued<=d.due)r.ontime++}})});
   r.ftr=r.coded?Math.round(r.ok/r.coded*100):null;r.ot=r.issued?Math.round(r.ontime/r.issued*100):null;return r}
+/* engineers receive only the projects they are on, so a department figure from them is partial */
+function allProjects(){return S.me.role!=="engineer"}
 function kpiHint(seat,k){var n=String(k.name||"").toLowerCase(),s;
-  if(n.indexOf("first-time-right")>=0){s=delivKpi(seat.team,S.period);if(s.coded)return '<p><b>From project deliverables:</b> '+s.ftr+'% first-time-right ('+s.ok+' of '+s.coded+' drawings and documents reviewed in '+esc(plabel(S.period))+' coded A or B'+(s.c?", "+s.c+" coded C":"")+').</p>'}
-  if(n.indexOf("on time")>=0){s=delivKpi(seat.team,S.period);if(s.issued)return '<p><b>From project deliverables:</b> '+s.ot+'% on time ('+s.ontime+' of '+s.issued+' deliverables issued in '+esc(plabel(S.period))+' met their due date).</p>'}
+  if(n.indexOf("first-time-right")>=0){s=delivKpi(seat.team,S.period);if(s.coded)return '<p><b>'+(allProjects()?"From project deliverables":"From the projects you are on")+':</b> '+s.ftr+'% first-time-right ('+s.ok+' of '+s.coded+' drawings and documents reviewed in '+esc(plabel(S.period))+' coded A or B'+(s.c?", "+s.c+" coded C":"")+').</p>'}
+  if(n.indexOf("on time")>=0){s=delivKpi(seat.team,S.period);if(s.issued)return '<p><b>'+(allProjects()?"From project deliverables":"From the projects you are on")+':</b> '+s.ot+'% on time ('+s.ontime+' of '+s.issued+' deliverables issued in '+esc(plabel(S.period))+' met their due date).</p>'}
   return ""}
 function codeChip(d){return d.code?'<span class="chip '+(isBad(d.code)||d.code==="D"||d.code==="Rejected"?"bad":d.code==="A"?"good":"warn")+'">'+esc(d.code)+'</span>':'<span class="chip">Not reviewed</span>'}
 function delivTab(c,pr){
@@ -865,7 +877,7 @@ function viewFill(c){
   if(!S.fq||!q.some(function(s){return s.id===S.fq})){var first=q.filter(function(s){return statusOf(s.id,S.period)!=="final"})[0]||q[0];S.fq=first.id}
   var h=orgPanel(c,q);
   var s=S.roster[S.fq],st=statusOf(s.id,S.period),e=entryOf(s.id,S.period),editable=st!=="final",key=s.id+"|"+S.period;
-  if(S.draftKey!==key||!S.dirty){S.draft=clone(e&&e.vals);S.draftKey=key;S.dirty=false}
+  if(S.draftKey!==key||!S.dirty){S.draft=clone(e&&e.vals);S.draftKey=key;S.dirty=false;S.draftMark=S.db&&S.db.draftMark?S.db.draftMark():null}
   var vals=editable?S.draft:((e&&e.vals)||{}),sc=score(s,vals,S.period),due=kpisOf(s).filter(function(k){return isDue(k,S.period)}),
     done=due.filter(function(k){var v=vals[k.k];return v&&v.a!=null&&!isNaN(v.a)}).length,idx=q.indexOf(s);
   h+='<section class="sheet fillcard"><div class="fc-top"><span class="av big">'+esc(initials(s.name))+'</span><div class="fc-who"><b>'+esc(s.name)+'</b><span class="t2">'+esc(s.title)+' · '+esc(s.team)+'</span><span class="t2">'+statChip(st)+' '+done+' of '+due.length+' KPIs filled</span></div>'
@@ -1231,7 +1243,7 @@ document.addEventListener("click",function(ev){
     if(S.me.isOwner){link(S.me.id,v,"Signed in to your job card.");return}
     chain=chain.then(function(){return S.db.doc("claims/"+S.me.id).set({seat:v,at:new Date().toISOString()})}).then(function(){toast("Request sent.")},function(){toast("Your access level cannot send a request. Ask your team leader to assign your account to your seat.")})}
   else if(t.id==="unclaim"){write(function(){return S.db.doc("claims/"+S.me.id).delete()},"Request cancelled.")}
-  else if(d.confirm){link(d.confirm,d.seat,"Account confirmed.")}
+  else if(d.confirm&&!d.m){link(d.confirm,d.seat,"Account confirmed.")}
   else if(d.reject){var r=d.reject;write(function(){return S.db.doc("claims/"+r).delete()},"Request rejected.")}
   else if(d.pick){S.assign=null;link(d.pick,d.seat,"Account assigned.")}
   else if(d.assign!==undefined){S.assign=d.assign||null;render();var q=$("#asg-q");if(q)q.focus()}
@@ -1257,6 +1269,8 @@ document.addEventListener("change",function(ev){var t=ev.target;
   if(t.dataset&&(t.dataset.k||t.dataset.tp)){S.pending=true;if(t.type==="range"){render();return}}
   if(gdFilter(t)){render();return}
   if(t.closest&&t.closest("#pform")&&(t.dataset.pd||t.dataset.ph!=null||/^pf-(start|days|hours)$/.test(t.id))){collectForm();render()}});
+/* a field on the page was changed and not saved yet: background refreshes wait (api.js), so nothing typed is lost */
+["input","change"].forEach(function(k){document.addEventListener(k,function(ev){var t=ev.target;if(t&&t.closest&&t.closest("#view"))S.typing=true},true)});
 document.addEventListener("focusout",function(ev){if(ev.target&&ev.target.id==="asg-q")return;setTimeout(function(){if(S.pending)render()},0)});
 function route(){var h=location.hash.replace("#","");if(/^[a-z0-9]{2,20}$/.test(h)&&h!==S.tab){S.want=h;S.tab=h;S.sel=null;S.assign=null;S.pedit=null;S.oedit=null}render()}
 window.addEventListener("hashchange",route);
@@ -1280,6 +1294,7 @@ function boot(){
   }).catch(function(){S.ready=true;render()});
 }
 window.TRrender=render;window.TRstate=S;
-window.TRapp={uidOfSeat:uidOfSeat,alarmsFor:alarmsFor,alarmCount:alarmCount,reportsOf:reportsOf,lineMgr:lineMgr,projAlerts:projAlerts,alertText:alertText,readAlerts:readAlerts,markAlerts:markAlerts,needsJust:needsJust,esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,statusOf:statusOf,isBad:isBad,MON:MON};
+window.TRapp={editing:function(){/* a button waiting for its second, confirming click also holds a refresh, for up to a minute */
+  S.armed=$('#view [data-sure="1"]')?(S.armed||0)+1:0;return S.typing||!!S.pedit||(S.armed>0&&S.armed<4)},projName:pname,uidOfSeat:uidOfSeat,alarmsFor:alarmsFor,alarmCount:alarmCount,reportsOf:reportsOf,lineMgr:lineMgr,projAlerts:projAlerts,alertText:alertText,readAlerts:readAlerts,markAlerts:markAlerts,needsJust:needsJust,esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,statusOf:statusOf,isBad:isBad,MON:MON};
 boot();
 })();

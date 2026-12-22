@@ -9,9 +9,11 @@
   var me = null, subs = {}, last = {}, ready, readyP = new Promise(function (r) { ready = r; });
   var U = { list: null, roles: {}, note: "", err: "" };
 
-  function api(method, path, body) {
-    return fetch(path, { method: method, credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Requested-With": "traker" }, body: body === undefined ? undefined : JSON.stringify(body) })
-      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) { var e = new Error(j.detail || "Request failed"); e.status = r.status; throw e; } return j; }); });
+  function api(method, path, body, base) {
+    var hd = { "Content-Type": "application/json", "X-Requested-With": "traker" };
+    if (base) hd["X-Base-Version"] = base;
+    return fetch(path, { method: method, credentials: "same-origin", headers: hd, body: body === undefined ? undefined : JSON.stringify(body) })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) { var e = new Error(typeof j.detail === "string" ? j.detail : "Request failed"); e.status = r.status; e.body = j; throw e; } return j; }); });
   }
 
   /* ---------- data ---------- */
@@ -28,20 +30,131 @@
       });
     });
   }
-  var loading = null;
+  /* What this browser last loaded: the documents, and per document its version and text ("collection/id" → {v,t}).
+     A save sends the version it started from; if someone saved in between, the server refuses and `settle` combines the two.
+     `held` is replaced, never edited, so keeping a reference to it (a mark) keeps the picture at that moment. */
+  var store = {}, held = {}, versions = null, loading = null, again = false;
+  function take(s) {
+    if (!s.versions) { store = s.data; dispatch(s.data); return; }
+    var next = {}, h = {};
+    Object.keys(s.versions).forEach(function (c) {
+      next[c] = {};
+      Object.keys(s.versions[c]).forEach(function (id) {
+        var got = (s.data[c] || {})[id], k = c + "/" + id, old = held[k];
+        if (got === undefined) got = (store[c] || {})[id];
+        next[c][id] = got;
+        h[k] = old && old.v === s.versions[c][id] ? old : { v: s.versions[c][id], t: JSON.stringify(got) };
+      });
+    });
+    store = next; held = h; versions = s.versions; window.TR.projectNames = s.projectNames || {};
+    dispatch(next);
+  }
   function refresh() {
     if (loading) return loading;
-    loading = api("GET", "/api/state").then(function (s) { dispatch(s.data); }, function (e) { if (e.status === 401) location.reload(); }).then(function () { loading = null; });
+    loading = (versions ? api("POST", "/api/sync", { known: versions }) : api("GET", "/api/state")).then(function (s) { loading = null; take(s); }, function (e) { loading = null; if (e.status === 401) location.reload(); });
     return loading;
+  }
+  /* after a save: a refresh already under way may have started before it, so wait for that one and load again */
+  function reload() { var p = loading; return p ? p.then(refresh, refresh) : refresh(); }
+
+  /* ---------- combining two people's changes ---------- */
+  function blank(v) { return v === undefined || v === null || v === "" || (typeof v === "object" && !Object.keys(v).length); }
+  function isObj(v) { return !!v && typeof v === "object" && !Array.isArray(v); }
+  function same(a, b) {
+    if (blank(a) || blank(b)) return blank(a) && blank(b);
+    if (typeof a !== "object" || typeof b !== "object") return String(a) === String(b);
+    if (Array.isArray(a) !== Array.isArray(b) || (Array.isArray(a) && a.length !== b.length)) return false;
+    return Object.keys(a).concat(Object.keys(b)).every(function (k) { return same(a[k], b[k]); });
+  }
+  var STAMPS = { updatedBy: 1, updatedAt: 1, at: 1, by: 1 };
+  function nameOf(x) { return x.name || x.no || x.title || x.note || x.id || "entry"; }
+  /* list of objects → {key: object}, or null when the entries cannot be told apart */
+  function keyed(list) {
+    var o = {}, n = 0;
+    for (var i = 0; i < list.length; i++) { var x = list[i], k; if (!isObj(x)) return null; k = String(x.id || x.name || x.no || x.title || x.at || (x.date && x.note ? x.date + x.note : "")); if (!k || o["k" + k]) return null; o["k" + k] = x; n++; }
+    return n === list.length ? o : null;
+  }
+  /* base: what both started from. Changes to different things are both kept; where both changed the same
+     thing, `prefer` decides and the pair is added to `clash`. */
+  function combine(base, mine, theirs, prefer, clash, path) {
+    if (same(mine, theirs)) return mine;
+    if (same(mine, base)) return theirs;
+    if (same(theirs, base)) return mine;
+    var out, last = path[path.length - 1];
+    if (STAMPS[last]) return mine;
+    if (isObj(mine) && isObj(theirs) && (blank(base) || isObj(base))) {
+      out = {}; base = base || {};
+      Object.keys(theirs).concat(Object.keys(mine)).forEach(function (k) {
+        if (k in out) return;
+        var v = combine(base[k], mine[k], theirs[k], prefer, clash, path.concat(k)); if (v !== undefined) out[k] = v;
+      });
+      return out;
+    }
+    if (Array.isArray(mine) && Array.isArray(theirs) && (blank(base) || Array.isArray(base))) {
+      base = base || [];
+      var flat = function (l) { return l.every(function (x) { return typeof x !== "object"; }); };
+      if (flat(base) && flat(mine) && flat(theirs)) return theirs.filter(function (x) { return !(base.indexOf(x) >= 0 && mine.indexOf(x) < 0); }).concat(mine.filter(function (x) { return base.indexOf(x) < 0 && theirs.indexOf(x) < 0; }));
+      var B = keyed(base), M = keyed(mine), T = keyed(theirs);
+      if (B && M && T) {
+        out = [];
+        Object.keys(T).concat(Object.keys(M).filter(function (k) { return !T[k]; })).forEach(function (k) {
+          var v = combine(B[k], M[k], T[k], prefer, clash, path.concat(nameOf(M[k] || T[k]))); if (v !== undefined) out.push(v);
+        });
+        return out;
+      }
+    }
+    clash.push({ path: path, mine: mine, theirs: theirs });
+    return prefer === "mine" ? mine : theirs;
+  }
+  function show(v) { return blank(v) ? "(empty)" : v && v.ct ? "(encrypted)" : typeof v === "object" ? (Array.isArray(v) ? v.length + " entries" : nameOf(v)) : String(v).slice(0, 160); }
+  /* both people changed the same details: show them side by side and let this person choose */
+  function choose(clash, by) {
+    return new Promise(function (res) {
+      var who = by || "Someone else", d = document.createElement("dialog"); d.className = "clash";
+      d.innerHTML = '<h2>' + esc(who) + ' changed this at the same time</h2><p>Your other changes and theirs are both kept. Choose what to keep for the details below, which you both changed.</p><div class="scroll"><table><thead><tr><th>Detail</th><th>Yours</th><th>' + esc(by || "Theirs") + '</th></tr></thead><tbody>'
+        + clash.slice(0, 40).map(function (x) { return '<tr><td>' + esc(x.path.join(" › ") || "Whole record") + '</td><td>' + esc(show(x.mine)) + '</td><td>' + esc(show(x.theirs)) + '</td></tr>'; }).join("") + '</tbody></table></div>' + (clash.length > 40 ? '<p>and ' + (clash.length - 40) + ' more</p>' : '')
+        + '<div class="actions"><button class="btn pri" value="mine">Keep mine</button><button class="btn" value="theirs">Keep theirs</button></div>';
+      d.addEventListener("click", function (ev) { var b = ev.target.closest("button"); if (!b) return; ev.stopPropagation(); d.remove(); res(b.value); });
+      d.addEventListener("cancel", function (ev) { ev.preventDefault(); });
+      document.body.appendChild(d); d.showModal();
+    });
+  }
+  function failed(e) { throw { code: e.status === 409 ? "conflict" : e.status === 413 ? "too_large" : e.status === 403 || e.status === 400 || e.status === 404 ? "invalid_argument" : "unavailable", message: e.message, by: e.body && e.body.by }; }
+
+  var using = null; /* the mark the running write started from; see app.js write() */
+  function save(path, doc, mark, tries) {
+    var a = path.split("/"), url = "/api/doc/" + encodeURIComponent(a[0]) + "/" + encodeURIComponent(a[1]), from = mark[path], text = JSON.stringify(doc);
+    return api("PUT", url, doc, versions ? (from ? from.v : "none") : undefined).then(function (r) {
+      /* an open draft keeps saving: its next save starts from what it just sent */
+      if (mark.draft && r.version) mark[path] = { v: tries ? "combined" : r.version, t: tries ? mark.sent : text };
+    }, function (e) {
+      if (e.status !== 409 || !e.body || tries > 4) failed(e);
+      if (!tries) mark.sent = text;
+      var theirs = e.body.current, base = from ? JSON.parse(from.t) : undefined, clash = [];
+      if (theirs === null) theirs = undefined;
+      var both = theirs === undefined ? doc : combine(base, doc, theirs, "mine", clash, []);
+      if (theirs === undefined) clash.push({ path: [], mine: "Save it again", theirs: "Deleted" });
+      return (clash.length ? choose(clash, e.body.by) : Promise.resolve("mine")).then(function (pick) {
+        if (pick === "theirs") { if (theirs === undefined) return; both = combine(base, doc, theirs, "theirs", [], []); }
+        var m = { draft: mark.draft, sent: mark.sent }; m[path] = { v: e.body.version, t: theirs === undefined ? "null" : JSON.stringify(theirs) };
+        if (e.body.version === "none") delete m[path];
+        return save(path, both, m, (tries || 0) + 1).then(function () { if (mark.draft) mark[path] = { v: "combined", t: mark.sent }; });
+      });
+    });
   }
   var db = {
     collection: function (name) {
-      return { onSnapshot: function (fn) { (subs[name] = subs[name] || []).push(fn); delete last[name]; refresh(); return function () { }; } };
+      return { onSnapshot: function (fn) { (subs[name] = subs[name] || []).push(fn); delete last[name]; if (versions) dispatch(store); else refresh(); return function () { }; } };
     },
+    mark: function () { return held; },
+    draftMark: function () { var m = { draft: true }; Object.keys(held).forEach(function (k) { m[k] = held[k]; }); return m; },
+    use: function (m) { using = m; },
     doc: function (path) {
       var a = path.split("/"), url = "/api/doc/" + encodeURIComponent(a[0]) + "/" + encodeURIComponent(a[1]);
-      function done(p) { return p.then(function () { loading = null; return refresh(); }, function (e) { throw { code: e.status === 403 || e.status === 400 || e.status === 404 ? "invalid_argument" : "unavailable", message: e.message }; }); }
-      return { set: function (d) { return done(api("PUT", url, d)); }, delete: function () { return done(api("DELETE", url)); } };
+      return {
+        set: function (d) { return save(path, d, using || held, 0).then(reload, function (e) { reload(); throw e; }); },
+        delete: function () { var f = (using || held)[path]; return api("DELETE", url, undefined, versions && f ? f.v : undefined).catch(failed).then(reload, function (e) { reload(); throw e; }); }
+      };
     }
   };
   var user = {
@@ -94,7 +207,8 @@
     if (me.mustChange) { passwordForm("", true); return; }
     $("#gate").hidden = true; $("#shell").hidden = false;
     ready();
-    setInterval(function () { if (!document.hidden) refresh(); }, 20000);
+    /* while someone is part-way through a form, leave the screen alone; their save is checked against newer changes anyway */
+    setInterval(function () { if (!document.hidden && !(window.TRapp && window.TRapp.editing())) refresh(); }, 20000);
   }
   document.addEventListener("submit", function (ev) {
     if (ev.target.id === "login-form") {
@@ -183,6 +297,7 @@
   });
 
   window.TR = {
+    projectNames: {}, api: api, refresh: function () { return reload(); },
     usersHtml: usersHtml,
     whoHtml: function () { return me ? '<span>' + esc(me.name) + ' · ' + esc(me.roleName) + '</span><button class="btn sm" id="tr-pw">Password</button><button class="btn sm" id="tr-logout">Sign out</button>' : ""; }
   };

@@ -367,3 +367,10 @@ table.acct td.acts{display:flex;flex-direction:column;gap:6px;align-items:stretc
 
 table.yplan.wk th.ym .t2{display:block;font-weight:400;font-size:11px}table.yplan.wk th.ym,table.yplan.wk td.ym{min-width:58px}
 table.yplan th:first-child,table.yplan td:first-child{min-width:190px}table.yplan th:nth-child(2),table.yplan td:nth-child(2){min-width:140px}
+
+/* two people changed the same details */
+dialog.clash{border:1px solid var(--line);border-radius:12px;padding:0;max-width:min(720px,calc(100vw - 32px));background:var(--surface);color:var(--ink)}
+dialog.clash::backdrop{background:rgba(0,0,0,.45)}
+dialog.clash h2,dialog.clash p{margin:0;padding:16px 16px 0}
+dialog.clash .scroll{margin-top:12px;max-height:50vh;overflow:auto}
+.chg{font-size:13px;line-height:1.5;overflow-wrap:anywhere}

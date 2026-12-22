@@ -3,9 +3,12 @@ import datetime
 import json
 import os
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text, create_engine
+from sqlalchemy import Boolean, DateTime, Integer, LargeBinary, String, Text, create_engine, tuple_, update
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
+from . import history
 
 SERVERLESS = bool(os.environ.get("VERCEL"))
 # serverless hosts have a read-only code folder; only /tmp is writable, and it does not persist
@@ -76,12 +79,70 @@ class LoginLog(Base):
     at: Mapped[datetime.datetime] = mapped_column(DateTime, default=now)
 
 
+class DocHistory(Base):
+    __tablename__ = "doc_history"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    collection: Mapped[str] = mapped_column(String(40), index=True)
+    doc_id: Mapped[str] = mapped_column(String(80), index=True)
+    label: Mapped[str] = mapped_column(String(200), default="")
+    action: Mapped[str] = mapped_column(String(20))
+    summary: Mapped[str] = mapped_column(Text, default="")
+    before: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    user_name: Mapped[str] = mapped_column(String(200), default="")
+    at: Mapped[datetime.datetime] = mapped_column(DateTime, default=now)
+
+
+class DailyCopy(Base):
+    """The whole document store as it was before the first change of each day (UTC)."""
+    __tablename__ = "daily_copies"
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    at: Mapped[datetime.datetime] = mapped_column(DateTime, default=now)
+    docs: Mapped[int] = mapped_column(Integer, default=0)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
 def init():
-    Base.metadata.create_all(engine)
+    try:
+        Base.metadata.create_all(engine)
+    except DBAPIError:  # two new server instances creating the same table at once: the second look finds it
+        Base.metadata.create_all(engine)
 
 
 def load_collection(s, name):
     return {d.doc_id: json.loads(d.data) for d in s.query(Doc).filter(Doc.collection == name)}
+
+
+def version_of(stamp):
+    """A document's version is the exact time it was last written."""
+    return stamp.isoformat() if stamp else "none"
+
+
+_cache: dict[tuple[str, str], tuple[str, dict]] = {}
+
+
+def load_all(s):
+    """Every document with its version. Contents are read again only for documents that changed since this
+    server process last looked, so frequent refreshes do not pull the whole database each time.
+    The returned documents are shared: callers must not modify them."""
+    stamps = {(c, i): version_of(at) for c, i, at in s.query(Doc.collection, Doc.doc_id, Doc.updated_at)}
+    stale = [k for k, v in stamps.items() if _cache.get(k, ("",))[0] != v]
+    if stale:
+        q = s.query(Doc)
+        if len(stale) <= 50:
+            q = q.filter(tuple_(Doc.collection, Doc.doc_id).in_(stale))
+        for d in q:
+            stamps[(d.collection, d.doc_id)] = v = version_of(d.updated_at)
+            _cache[(d.collection, d.doc_id)] = (v, json.loads(d.data))
+    for k in [k for k in _cache if k not in stamps]:
+        _cache.pop(k, None)
+    data, versions = {}, {}
+    for (c, i), v in stamps.items():
+        hit = _cache.get((c, i))
+        if hit:
+            data.setdefault(c, {})[i] = hit[1]
+            versions.setdefault(c, {})[i] = hit[0]
+    return data, versions
 
 
 def get_doc(s, coll, doc_id):
@@ -89,10 +150,79 @@ def get_doc(s, coll, doc_id):
     return json.loads(d.data) if d else None
 
 
-def put_doc(s, coll, doc_id, data, user_id=None):
+def lock_doc(s, coll, doc_id):
+    """The row, held until this transaction ends, so two saves of one document cannot interleave."""
+    return s.get(Doc, (coll, doc_id), with_for_update=True)
+
+
+def log(s, coll, doc_id, action, user, summary="", label="", before=None):
+    s.add(DocHistory(collection=coll, doc_id=str(doc_id), label=label[:200], action=action, summary=summary,
+                     before=history.pack(before) if before is not None else None,
+                     user_id=user.id if user else None, user_name=user.name if user else "System"))
+
+
+def _record(s, coll, doc_id, action, user, before, old, new):
+    if action == "changed" and coll in history.AUTOSAVED:
+        last = (s.query(DocHistory).filter(DocHistory.collection == coll, DocHistory.doc_id == doc_id)
+                .order_by(DocHistory.id.desc()).first())
+        if (last and last.action == "changed" and last.before and user and last.user_id == user.id
+                and now() - last.at < datetime.timedelta(minutes=history.SESSION_MIN)):
+            last.summary = history.summarize(coll, doc_id, json.loads(history.unpack(last.before)), new)
+            return
+    log(s, coll, doc_id, action, user, history.summarize(coll, doc_id, old, new), history.label_of(new or old), before)
+    s.flush()
+    cut = (s.query(DocHistory.id).filter(DocHistory.collection == coll, DocHistory.doc_id == doc_id, DocHistory.before.isnot(None))
+           .order_by(DocHistory.id.desc()).offset(history.KEEP_COPIES).limit(1).scalar())
+    if cut:
+        s.execute(update(DocHistory).where(DocHistory.collection == coll, DocHistory.doc_id == doc_id, DocHistory.id <= cut)
+                  .values(before=None).execution_options(synchronize_session=False))
+
+
+_copied_day = ""
+
+
+def daily_copy(s):
+    """Before the first change of the day, keep a copy of everything. Runs in the saving request, so it needs no scheduler."""
+    global _copied_day
+    day = history.today()
+    if _copied_day == day:
+        return
+    if not s.get(DailyCopy, day):
+        out, n = {}, 0
+        for d in s.query(Doc):
+            out.setdefault(d.collection, {})[d.doc_id] = json.loads(d.data)
+            n += 1
+        if n:
+            try:
+                with s.begin_nested():
+                    s.add(DailyCopy(day=day, docs=n, data=history.pack(json.dumps(out, ensure_ascii=False))))
+            except IntegrityError:
+                pass  # another request made today's copy a moment earlier
+            keep = [d for (d,) in s.query(DailyCopy.day).order_by(DailyCopy.day.desc()).limit(history.KEEP_DAYS)]
+            s.query(DailyCopy).filter(DailyCopy.day.notin_(keep)).delete(synchronize_session=False)
+        return
+    _copied_day = day  # seen in the database, so already committed
+
+
+def put_doc(s, coll, doc_id, data, user=None, action=None):
     d = s.get(Doc, (coll, doc_id))
     text = json.dumps(data, ensure_ascii=False)
+    if d and d.data == text:
+        return version_of(d.updated_at)
+    daily_copy(s)
+    before, old = (d.data, json.loads(d.data)) if d else (None, None)
+    stamp = now()
     if d:
-        d.data, d.updated_by, d.updated_at = text, user_id, now()
+        if stamp <= d.updated_at:  # clocks of two servers may differ; a version must always move
+            stamp = d.updated_at + datetime.timedelta(microseconds=1)
+        d.data, d.updated_by, d.updated_at = text, user.id if user else None, stamp
     else:
-        s.add(Doc(collection=coll, doc_id=doc_id, data=text, updated_by=user_id))
+        s.add(Doc(collection=coll, doc_id=doc_id, data=text, updated_by=user.id if user else None, updated_at=stamp))
+    _record(s, coll, doc_id, action or ("changed" if d else "created"), user, before, old, data)
+    return version_of(stamp)
+
+
+def delete_doc(s, d, user=None):
+    daily_copy(s)
+    _record(s, d.collection, d.doc_id, "deleted", user, d.data, json.loads(d.data), None)
+    s.delete(d)
