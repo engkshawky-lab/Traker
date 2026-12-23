@@ -8,7 +8,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
-from . import history
+from . import history, submittals
 
 SERVERLESS = bool(os.environ.get("VERCEL"))
 # serverless hosts have a read-only code folder; only /tmp is writable, and it does not persist
@@ -141,8 +141,13 @@ def init():
         Base.metadata.create_all(engine)
 
 
+def parse(coll, text):
+    doc = json.loads(text)
+    return submittals.fill_ids(doc) if coll == "projects" else doc
+
+
 def load_collection(s, name):
-    return {d.doc_id: json.loads(d.data) for d in s.query(Doc).filter(Doc.collection == name)}
+    return {d.doc_id: parse(name, d.data) for d in s.query(Doc).filter(Doc.collection == name)}
 
 
 def version_of(stamp):
@@ -165,7 +170,7 @@ def load_all(s):
             q = q.filter(tuple_(Doc.collection, Doc.doc_id).in_(stale))
         for d in q:
             stamps[(d.collection, d.doc_id)] = v = version_of(d.updated_at)
-            _cache[(d.collection, d.doc_id)] = (v, json.loads(d.data))
+            _cache[(d.collection, d.doc_id)] = (v, parse(d.collection, d.data))
     for k in [k for k in _cache if k not in stamps]:
         _cache.pop(k, None)
     data, versions = {}, {}
@@ -179,7 +184,7 @@ def load_all(s):
 
 def get_doc(s, coll, doc_id):
     d = s.get(Doc, (coll, doc_id))
-    return json.loads(d.data) if d else None
+    return parse(coll, d.data) if d else None
 
 
 def lock_doc(s, coll, doc_id):
@@ -238,11 +243,13 @@ def daily_copy(s):
 
 def put_doc(s, coll, doc_id, data, user=None, action=None):
     d = s.get(Doc, (coll, doc_id))
+    if coll == "projects":
+        submittals.fill_ids(data)
     text = json.dumps(data, ensure_ascii=False)
     if d and d.data == text:
         return version_of(d.updated_at)
     daily_copy(s)
-    before, old = (d.data, json.loads(d.data)) if d else (None, None)
+    before, old = (d.data, parse(coll, d.data)) if d else (None, None)
     stamp = now()
     if d:
         if stamp <= d.updated_at:  # clocks of two servers may differ; a version must always move

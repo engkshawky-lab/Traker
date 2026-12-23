@@ -545,6 +545,73 @@ def test_weekly_report_is_sent_once(monkeypatch):
     gm.delete("/api/doc/config/report", headers=H)
 
 
+def sub(sid, dept="Architecture", **kw):
+    return {"id": sid, "name": "Sub " + sid, "dept": dept, "due": "2030-02-01", "status": "Planned", **kw}
+
+
+def test_leader_records_only_their_departments_submittals():
+    gm, lead, other, eng = (client(x + "@demo.example") for x in ("gm", "leader", "str-leader", "engineer1"))
+    base = {"id": "ps", "name": "Subs", "code": "PS", "depts": ["Architecture", "Structural"], "members": ["arc-01"], "hours": 100, "vos": [],
+            "deliverables": [{"name": "Old one", "dept": "Architecture", "due": "2030-01-10"}, {"name": "Slab", "dept": "Structural", "due": "2030-01-20", "items": [{"no": "S-1"}]},
+                             {"name": "No date", "dept": "Architecture"}, {"name": "Late", "dept": "Architecture", "due": "2020-01-01"}]}
+    assert put(gm, "projects", "ps", base).status_code == 200
+
+    def now(c=lead):
+        return c.get("/api/state").json()["data"]["projects"]["ps"]
+
+    def tries(c, change):
+        p = now(c)
+        change(p, p["deliverables"])
+        return put(c, "projects", "ps", p).status_code
+    p = now()
+    assert [d["id"] for d in p["deliverables"]] == ["d1", "d2", "d3", "d4"] and p["deliverables"][1]["items"][0]["id"] == "i1"
+    # results on their own department: sent, code, comments, drawings
+    assert tries(lead, lambda p, d: d[0].update(status="Issued", issued="2030-01-09", code="B", codeDate="2030-01-15", rev="R01", comments="Doors",
+                                                action="Proceed with comments", items=[{"no": "A-1", "code": "B", "link": "https://x.example/a"}])) == 200
+    # a missing date may be filled in; one that is set stays, and so do the name, the department and the submittal itself
+    assert tries(lead, lambda p, d: d[2].update(due="2030-03-01")) == 200
+    assert tries(lead, lambda p, d: d[2].update(due="2030-04-01")) == 403
+    assert tries(lead, lambda p, d: d[3].update(due="2030-04-01")) == 403
+    assert tries(lead, lambda p, d: d[0].update(name="Other")) == 403
+    assert tries(lead, lambda p, d: d.pop(3)) == 403
+    # nothing of another department, nor of the project, nor moved between departments
+    assert tries(lead, lambda p, d: d[1].update(code="A")) == 403
+    assert tries(lead, lambda p, d: d[1]["items"].append({"no": "S-2"})) == 403
+    assert tries(lead, lambda p, d: d.pop(1)) == 403
+    assert tries(lead, lambda p, d: d[1].update(dept="Architecture")) == 403
+    assert tries(lead, lambda p, d: d[0].update(dept="Structural")) == 403
+    assert tries(lead, lambda p, d: d.append(sub("n0", "Structural", by="arc-lead"))) == 403
+    assert tries(lead, lambda p, d: p.update(hours=900)) == 403
+    assert tries(lead, lambda p, d: p.update(members=["arc-01", "str-01"])) == 403
+    assert tries(lead, lambda p, d: p.update(vos=[{"id": "v", "hours": 5}])) == 403
+    # adding: signed by the leader, then theirs to correct or delete until it is sent
+    assert tries(lead, lambda p, d: d.append(sub("n1"))) == 403
+    assert tries(lead, lambda p, d: d.append(sub("n1", by="str-lead"))) == 403
+    assert tries(lead, lambda p, d: d.append(sub("d2", by="arc-lead"))) == 403
+    assert tries(lead, lambda p, d: d.extend([sub("n1", by="arc-lead"), sub("n2", by="arc-lead")])) == 200
+    assert tries(lead, lambda p, d: d[4].update(due="2030-05-01", name="Renamed")) == 200
+    assert tries(lead, lambda p, d: d.pop(5)) == 200
+    assert tries(lead, lambda p, d: d[4].update(status="Issued", issued="2030-05-02")) == 200
+    assert tries(lead, lambda p, d: d[4].update(due="2030-06-01")) == 403
+    assert tries(lead, lambda p, d: d.pop(4)) == 403
+    # bad values
+    for bad in ({"code": "Z"}, {"issued": "soon"}, {"status": "Done"}, {"items": [{"no": "x", "link": "javascript:alert(1)"}]}, {"comments": "x" * 3000}, {"items": "x"}):
+        assert tries(lead, lambda p, d: d[2].update(bad)) == 403, bad
+    assert tries(lead, lambda p, d: d.append({**sub("n3", by="arc-lead"), "id": ["x"]})) == 403
+    # the other leader works on the same project; engineers read only; a leader cannot create or delete a project
+    assert tries(other, lambda p, d: d[1].update(status="Issued", issued="2030-01-19", code="C", codeDate="2030-01-25")) == 200
+    assert tries(eng, lambda p, d: d[0].update(comments="x")) == 403
+    assert put(lead, "projects", "ps-new", {**base, "id": "ps-new"}).status_code == 403
+    assert lead.delete("/api/doc/projects/ps", headers=H).status_code == 403
+    # who did what is in the change log, by name
+    log = client("admin@test.example", "admin-password-1").get("/api/history?coll=projects").json()["rows"]
+    said = " ".join(r["summary"] for r in log)
+    assert "Slab › code: empty → C" in said and "deliverables: added Sub n1, Sub n2" in said and "removed Sub n2" in said
+    # empty and missing are the same, so a copy tidied by another screen does not lock the leader out
+    assert tries(lead, lambda p, d: (d[1].update(sub="", type="", comments=None), d[0].update(comments="Again"))) == 200
+    assert gm.delete("/api/doc/projects/ps", headers=H).status_code == 200
+
+
 def rfi(rid, by="", **kw):
     return {"id": rid, "no": "", "dir": "out", "subject": "Beam clash", "question": "Which level?", "dept": "Architecture", "status": "Open",
             "date": "2027-01-04", "due": "2027-01-11", "by": by, "files": [], **kw}

@@ -358,7 +358,7 @@ def conflict(s, u, coll, doc_id, row, ctx):
     """409: the record changed after this browser loaded it. Sends the saved copy so the browser can combine the two."""
     out = {"detail": "Someone else changed this record after you opened it", "version": "none", "current": None, "by": "", "at": ""}
     if row:
-        data = json.loads(row.data)
+        data = db.parse(coll, row.data)
         if not perms.can_read(u, coll, doc_id, ctx, data):
             raise HTTPException(403, "Your role does not allow this change")
         who = s.get(User, row.updated_by) if row.updated_by else None
@@ -378,7 +378,7 @@ async def put_doc(coll: str, doc_id: str, request: Request, u: User = Depends(cu
         ctx = load_ctx(s, coll)
         if base is not None and base != db.version_of(row.updated_at if row else None):
             return conflict(s, u, coll, doc_id, row, ctx)
-        old = json.loads(row.data) if row else None
+        old = db.parse(coll, row.data) if row else None
         related = db.get_doc(s, RELATED[coll], doc_id) if coll in RELATED else None
         if not perms.can_write(u, coll, doc_id, new, old, ctx, related):
             raise HTTPException(403, "Your role does not allow this change")

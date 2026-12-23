@@ -259,7 +259,7 @@
     if (U.note) h += '<div class="note good" style="user-select:all">' + esc(U.note) + '</div>';
     h += '<section class="sheet"><h2>Roles</h2><div class="pad"><ul class="plain">'
       + '<li><b>Engineer</b> — own job card, KPI results, timesheets, overtime requests and assigned projects.</li>'
-      + '<li><b>Team Leader</b> — also fills KPIs and approves timesheets and overtime for the people who report to them.</li>'
+      + '<li><b>Team Leader</b> — also fills KPIs and approves timesheets and overtime for the people who report to them, and adds the submittals of their own department and records their results.</li>'
       + '<li><b>Project Manager</b> — as Team Leader for their reporting line, and creates and edits projects.</li>'
       + '<li><b>Document Control</b> — as Engineer, and edits projects: deliverables, review codes (C codes) and BIM issues.</li>'
       + '<li><b>Executive Management</b> — sees every team, fills or corrects any card, approves any timesheet, edits projects, objectives and rules.</li>'

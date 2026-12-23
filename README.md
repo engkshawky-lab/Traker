@@ -146,6 +146,7 @@ never reach the server unencrypted. Download the template there to get one row p
 | Log own time, request overtime | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Fill KPIs and approve hours for own reporting line | | ✓ | ✓ | | all | | | all |
 | Create and edit projects, deliverables, codes | | | ✓ | ✓ | ✓ | | | ✓ |
+| Add submittals and record sent dates, codes and drawings | | own department | ✓ | ✓ | ✓ | | | ✓ |
 | RFIs: raise, attach and download files | own to edit | any on own projects | any | any | any | read | read | any |
 | Objectives and deduction rules | own progress | own progress | own progress | | ✓ | | | ✓ |
 | See projects, tasks and the year plan | own | department's | all | all | all | all | all | all |
@@ -153,6 +154,11 @@ never reach the server unencrypted. Download the template there to get one row p
 | Read all KPI results | | | | | ✓ | ✓ | | ✓ |
 | Read all hours | | | | | ✓ | ✓ | ✓ | ✓ |
 | Manage accounts and seats | | | | | | ✓ | | ✓ |
+
+A team leader's submittals: they add new ones for their own department and record the results on all of that department's
+submittals. A name or due date already in the plan stays as it is; only a submittal the leader added, and that is not yet sent,
+coded or overdue, can be renamed, moved to another date or deleted by them. The server applies these rules
+(`backend/app/submittals.py`), and every change is in the change log.
 
 Nobody approves their own hours. KPI results are filled by the person's manager; only the top seat records
 its own. Only an Admin can grant the Admin role. The rules live in `backend/app/perms.py`.

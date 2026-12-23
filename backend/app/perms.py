@@ -7,7 +7,7 @@ reporting line in `roster`, plus any approval delegation in force.
 """
 import datetime
 
-from . import rfis
+from . import rfis, submittals
 
 ROLES = {
     "admin": "Admin",
@@ -249,6 +249,9 @@ def can_write(user, coll, doc_id, new, old, ctx, related=None):
         # the browser encrypts pay before saving; plain numbers are refused
         return role in ("hr", "accountant") and (new is None or (set(new) == {"iv", "ct"}))
     if coll == "projects":
+        if role == "team_leader":
+            # the submittals of their own department and nothing else
+            return submittals.leader_may(user, new, old, (ctx["roster"].get(user.seat or "") or {}).get("team"))
         if role not in ("admin", "executive", "pm", "doc_control"):
             return False
         if new is None:
