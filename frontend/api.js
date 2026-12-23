@@ -1,5 +1,5 @@
 /* Sign-in, the data link to the server, and user management.
-   app.js talks to `window.claude.use("db")` / `use("user")`; this file provides both over the REST API.
+   app.js talks to `window.TRlink.use("db")` / `use("user")`; this file provides both over the REST API.
    Records are keyed by seat id, so a person's id inside the app is their seat id. */
 (function () {
   "use strict";
@@ -171,7 +171,7 @@
     profiles: function (ids) { var o = {}; ids.forEach(function (i) { o[i] = { name: "" }; }); return Promise.resolve(o); },
     search: function () { return Promise.resolve([]); }
   };
-  window.claude = { use: function (name) { return readyP.then(function () { return name === "db" ? db : name === "user" ? user : null; }); } };
+  window.TRlink = { use: function (name) { return readyP.then(function () { return name === "db" ? db : name === "user" ? user : null; }); } };
 
   /* ---------- sign-in ---------- */
   function showGate(html) { $("#gate").innerHTML = html; $("#gate").hidden = false; $("#shell").hidden = true; }

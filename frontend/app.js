@@ -1292,8 +1292,8 @@ function sub(name){S.db.collection(name).onSnapshot(function(snap){var o={};snap
   function(e){S.err=(e&&e.code)||"error";S.loaded[name]=true;clearTimeout(slowT);S.slow=false;render()})}
 function boot(){
   route();
-  if(!window.claude||!window.claude.use){S.ready=true;render();return}
-  Promise.all([window.claude.use("db"),window.claude.use("user")]).then(function(r){
+  if(!window.TRlink||!window.TRlink.use){S.ready=true;render();return}
+  Promise.all([window.TRlink.use("db"),window.TRlink.use("user")]).then(function(r){
     S.db=r[0];S.user=r[1];S.ready=true;
     var p=S.user?S.user.me():Promise.resolve({id:null,isOwner:false,canEdit:false,name:""});
     return p.then(function(x){S.me=x;
