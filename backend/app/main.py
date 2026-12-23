@@ -301,7 +301,7 @@ async def change_password(request: Request, response: Response, u: User = Depend
 def readable(s, u: User):
     """The documents this user may read, their versions, and the names of projects they logged time on but cannot open."""
     everything, versions = db.load_all(s)
-    ctx = {k: everything.get(k, {}) for k in ("roster", "delegations", "projects", "tasks")}
+    ctx = {k: everything.get(k, {}) for k in ("roster", "delegations", "projects", "tasks", "alloc")}
     out, vers = {}, {}
     for coll in perms.COLLECTIONS:
         out[coll] = {k: v for k, v in everything.get(coll, {}).items() if perms.can_read(u, coll, k, ctx, v)}
@@ -313,7 +313,7 @@ def readable(s, u: User):
                 pid = e.get("p")
                 if pid in ctx["projects"] and pid not in ctx["visible"]:
                     names[pid] = ctx["projects"][pid].get("name", "")
-    return out, vers, names
+    return out, vers, names, perms.away(u, ctx, everything.get("leave", {}), everything.get("leaveapp", {}))
 
 
 @app.get("/api/state")
@@ -321,8 +321,8 @@ def state(u: User = Depends(current_user)):
     if u.must_change:
         raise HTTPException(403, "Change your password first")
     with Session() as s:
-        data, versions, names = readable(s, u)
-    return {"me": me_json(u), "data": data, "versions": versions, "projectNames": names}
+        data, versions, names, away = readable(s, u)
+    return {"me": me_json(u), "data": data, "versions": versions, "projectNames": names, "away": away}
 
 
 @app.post("/api/sync")
@@ -332,16 +332,16 @@ async def sync(request: Request, u: User = Depends(current_user)):
         raise HTTPException(403, "Change your password first")
     known = (await body_json(request, 2_000_000)).get("known") or {}
     with Session() as s:
-        data, versions, names = readable(s, u)
+        data, versions, names, away = readable(s, u)
     data = {c: {k: v for k, v in docs.items() if (known.get(c) or {}).get(k) != versions[c][k]} for c, docs in data.items()}
-    return {"data": {c: d for c, d in data.items() if d}, "versions": versions, "projectNames": names}
+    return {"data": {c: d for c, d in data.items() if d}, "versions": versions, "projectNames": names, "away": away}
 
 
 RELATED = {"time": "approvals", "leave": "leaveapp"}
 
 
 def load_ctx(s, coll=""):
-    need = ["roster", "delegations"] + (["projects", "tasks"] if coll in perms.BY_PROJECT else [])
+    need = ["roster", "delegations"] + (["projects", "tasks", "alloc"] if coll in perms.BY_PROJECT or coll == "alloc" else [])
     return {c: db.load_collection(s, c) for c in need}
 
 

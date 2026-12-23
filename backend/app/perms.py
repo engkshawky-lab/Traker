@@ -19,7 +19,7 @@ ROLES = {
 }
 COLLECTIONS = ["roster", "cards", "entries", "time", "approvals", "projects", "config", "objectives", "okpis",
                "employees", "pay", "attendance", "leave", "leaveapp", "tasks", "finance", "tickets", "appraisals",
-               "delegations", "projlog"]
+               "delegations", "projlog", "alloc"]
 OPEN_READ = {"roster", "cards", "objectives", "okpis", "employees", "delegations"}
 # keyed by project id: read only by people who may see that project
 BY_PROJECT = {"projects", "projlog", "tasks"}
@@ -33,6 +33,8 @@ PERSONAL = {
     "attendance": {"admin", "executive", "hr"},
     "leave": {"admin", "executive", "hr"},
     "leaveapp": {"admin", "executive", "hr"},
+    # the resource plan: per person, the share of their time planned for each project
+    "alloc": {"admin", "executive", "pm", "hr"},
 }
 LEADS = {"team_leader", "pm"}
 PAY_ROLES = {"executive", "hr", "accountant"}
@@ -45,7 +47,9 @@ CONFIG_WRITE = {
     "tasks": {"admin", "executive", "pm"},
     "appraisal": {"admin", "executive", "hr"},
     "roles": {"admin"},
+    "holidays": {"admin", "executive", "hr", "pm"},
 }
+PLANNERS = {"admin", "executive", "pm"}  # may plan anyone's time; team leaders plan the people under them
 FINANCE_READ = {"admin", "executive", "accountant", "pm", "hr"}
 
 
@@ -84,7 +88,7 @@ def sees_all_projects(user, ctx):
 def visible_projects(user, ctx):
     """Ids of the projects this user may open; None means every project.
 
-    An engineer sees the projects they are a member or the manager of, or have a task on. A team leader also
+    An engineer sees the projects they are a member or the manager of, have a task on, or are planned on. A team leader also
     sees every project their department works on, and those the people under them are on.
     """
     if sees_all_projects(user, ctx):
@@ -96,9 +100,10 @@ def visible_projects(user, ctx):
     leads = user.role in LEADS or own.get("role") == "leader" or bool(under)
     people = under | {user.seat}
     teams = {(roster.get(s) or {}).get("team") for s in people} - {None, ""} if leads else set()
+    planned = {r.get("p") for seat in people for r in ((ctx.get("alloc") or {}).get(seat) or {}).get("rows") or []}
     out = set()
     for pid, p in (ctx.get("projects") or {}).items():
-        if (p.get("pm") in people or people & set(p.get("members") or []) or teams & set(p.get("depts") or [])
+        if (pid in planned or p.get("pm") in people or people & set(p.get("members") or []) or teams & set(p.get("depts") or [])
                 or any(d.get("dept") in teams for d in p.get("deliverables") or [])
                 or any(k.get("assignee") in people for k in ((ctx.get("tasks") or {}).get(pid) or {}).get("tasks") or [])):
             out.add(pid)
@@ -166,6 +171,46 @@ def _leave_locked(old, new, decisions):
     old_r = {r.get("id"): r for r in (old or {}).get("requests") or []}
     new_r = {r.get("id"): r for r in (new or {}).get("requests") or []}
     return any(old_r.get(rid) != new_r.get(rid) for rid in ((decisions or {}).get("items") or {}))
+
+
+def _day(v):
+    try:
+        return isinstance(v, str) and len(v) == 10 and bool(datetime.date.fromisoformat(v))
+    except ValueError:
+        return False
+
+
+def _alloc_ok(old, new, user, ctx):
+    """Every new or changed row of a person's plan is complete and on a project this user may open."""
+    rows = new.get("rows")
+    if set(new) - {"rows"} or not isinstance(rows, list) or len(rows) > 400 or not all(isinstance(r, dict) for r in rows):
+        return False
+    before = {r.get("id"): r for r in (old or {}).get("rows") or []}
+    if len({r.get("id") for r in rows}) != len(rows):
+        return False
+    for r in rows:
+        if before.get(r.get("id")) == r:
+            continue
+        pct = r.get("pct")
+        if (not r.get("id") or isinstance(pct, bool) or not isinstance(pct, (int, float)) or not 0 < pct <= 100
+                or not _day(r.get("from")) or not _day(r.get("to")) or r["from"] > r["to"]
+                or r.get("p") not in (ctx.get("projects") or {}) or not sees_project(user, r["p"], ctx)):
+            return False
+    return True
+
+
+def away(user, ctx, leave, leaveapp):
+    """Approved leave as dates only (no type, no reason), for those who plan people's time but may not open their leave."""
+    if user.role not in PLANNERS:
+        return {}
+    out = {}
+    for seat, doc in leave.items():
+        items = (leaveapp.get(seat) or {}).get("items") or {}
+        days = [[r.get("from"), r.get("to") or r.get("from")] for r in doc.get("requests") or []
+                if (items.get(r.get("id")) or {}).get("status") == "approved" and r.get("type") != "Permission"]
+        if days:
+            out[seat] = days
+    return out
 
 
 def _vo_decided(old, new):
@@ -240,6 +285,10 @@ def can_write(user, coll, doc_id, new, old, ctx, related=None):
         return _manages(user, doc_id, ctx, own_ok=(coll == "entries"))
     if coll == "approvals":
         return _manages(user, doc_id, ctx)
+    if coll == "alloc":
+        if role not in PLANNERS and (doc_id == user.seat or doc_id not in scope(user, ctx)):
+            return False
+        return new is None or _alloc_ok(old, new, user, ctx)
     if coll == "leaveapp":
         return (role == "hr" and doc_id != user.seat) or _manages(user, doc_id, ctx)
     if coll == "time":

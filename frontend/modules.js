@@ -55,7 +55,7 @@
     });
     return filter ? out.filter(filter) : out;
   }
-  function workdays(from, to) { var n = 0, a = from.split("-"), d = new Date(+a[0], +a[1] - 1, +a[2]), end = to || from; while (A.iso(d) <= end && n < 400) { var g = d.getDay(); if (g !== 5 && g !== 6) n++; d.setDate(d.getDate() + 1); } return n; }
+  function workdays(from, to) { return A.workdays(from, to || from); }
   function leaveStatus(seat, r) { var d = ((S.leaveapp[seat] || {}).items || {})[r.id]; return d ? d.status : "pending"; }
   var LST = { pending: ["Pending", "warn"], approved: ["Approved", "good"], rejected: ["Rejected", "bad"] };
   function chip(text, cls) { return '<span class="chip ' + (cls || "") + '">' + esc(text) + '</span>'; }
@@ -67,6 +67,7 @@
     ["month", "Monthly timesheet", "Home", function (c) { return !!c.seat; }],
     ["requests", "My leave requests", "Home", function (c) { return !!c.seat; }],
     ["attendance", "My attendance", "Home", function (c) { return !!c.seat; }],
+    ["myload", "My workload", "Home", function (c) { return !!c.seat && c.eff !== "management"; }],
     ["perf", "My appraisals", "Home", function (c) { return !!c.seat; }],
     ["tickets", "IT and R&D tickets", "Home", function () { return true; }],
     ["directory", "Employee directory", "Home", function () { return true; }],
@@ -82,10 +83,12 @@
     ["tasks", "Tasks", "Projects", function (c) { return !!c.seat || c.eff === "management"; }],
     ["taskprog", "Task progress", "Projects", function (c) { return c.eff === "leader" || c.eff === "management" || is("doc_control"); }],
     ["objectives", "Objectives", "Projects"],
+    ["resplan", "Resource plan", "Resources", function (c) { return is("admin", "executive", "pm", "hr") || (is("team_leader") && c.scope.length > 0); }],
+    ["capacity", "Capacity and hiring", "Resources", function (c) { return is("admin", "executive", "pm", "hr") || (is("team_leader") && c.scope.length > 0); }],
+    ["resources", "Planned against logged", "Resources", function (c) { return is("admin", "executive", "pm", "hr") || (is("team_leader") && c.scope.length > 0); }],
     ["company", "Company KPIs", "Executive"],
     ["exec", "Executive dashboard", "Executive", function () { return is("admin", "executive"); }],
     ["depts", "Department analytics", "Executive", function () { return is("admin", "executive"); }],
-    ["resources", "Resource allocation", "Executive", function () { return is("admin", "executive", "pm"); }],
     ["contracts", "Contracts and milestones", "Financial", function () { return is("admin", "executive", "accountant"); }],
     ["invoices", "Client invoices", "Financial", function () { return is("admin", "executive", "accountant"); }],
     ["expenses", "Suppliers and expenses", "Financial", function () { return is("admin", "executive", "accountant"); }],
@@ -308,7 +311,7 @@
   actions["logins-refresh"] = function () { UI.logins = null; };
 
   /* ---------- change log and backup ---------- */
-  var CL = { projects: "Projects and deliverables", projlog: "Hour justifications", tasks: "Tasks", entries: "KPI results", time: "Timesheets", approvals: "Hour approvals", objectives: "Objectives", okpis: "Objective KPIs", cards: "Job cards", roster: "Seats", employees: "Employees", attendance: "Attendance", leave: "Leave requests", leaveapp: "Leave decisions", appraisals: "Appraisals", delegations: "Delegations", finance: "Budgets and invoices", pay: "Pay (encrypted)", tickets: "Tickets", config: "Settings and rules", users: "Accounts", backup: "Backups" };
+  var CL = { projects: "Projects and deliverables", projlog: "Hour justifications", alloc: "Resource plan", tasks: "Tasks", entries: "KPI results", time: "Timesheets", approvals: "Hour approvals", objectives: "Objectives", okpis: "Objective KPIs", cards: "Job cards", roster: "Seats", employees: "Employees", attendance: "Attendance", leave: "Leave requests", leaveapp: "Leave decisions", appraisals: "Appraisals", delegations: "Delegations", finance: "Budgets and invoices", pay: "Pay (encrypted)", tickets: "Tickets", config: "Settings and rules", users: "Accounts", backup: "Backups" };
   var CLA = { created: "good", deleted: "bad", restored: "acc" };
   function clLoad(more) {
     var f = UI.cl, q = "?coll=" + encodeURIComponent(f.coll) + "&who=" + encodeURIComponent(f.who) + "&q=" + encodeURIComponent(f.q) + (more && f.rows.length ? "&before=" + f.rows[f.rows.length - 1].id : "");

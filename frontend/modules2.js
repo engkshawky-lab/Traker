@@ -35,12 +35,6 @@
       return ['<b>' + esc(t) + '</b>', act.length, all.length - act.length, hrs(n), hrs(o), A.meter(avgKpi(act)), dk.coded, dk.c ? chip(dk.c + "", "bad") : "0"]; });
     return sheet("Department analytics · " + esc(A.plabel(S.period)), tbl(["Department", "#In post", "#Vacant", "#Approved hours", "#Overtime", "Average KPI attainment", "#Drawings reviewed", "#Penalised"], rows));
   };
-  views.resources = function () {
-    var w0 = A.wkStart(new Date()), weeks = [w0, A.wkShift(w0, -1), A.wkShift(w0, -2), A.wkShift(w0, -3)], cap = A.cfg().wh * 4;
-    var rows = X.inpost().map(function (s) { var pr = A.projects().filter(function (p) { return p.status !== "closed" && A.onProject(p, s.id); }), h = 0; weeks.forEach(function (w) { var t = A.tWeek(s.id, w); ((t && t.entries) || []).forEach(function (e) { h += +e.h || 0; }); }); var u = cap ? h / cap * 100 : 0;
-      return ['<b>' + esc(s.name) + '</b><span class="t2">' + esc(s.title) + '</span>', esc(s.team), pr.length ? esc(pr.map(function (p) { return p.code || p.name; }).join(", ")) : chip("Unassigned", "warn"), hrs(h), '<div class="meter"><i><b class="' + (u > 100 ? "bad" : u >= 70 ? "good" : "warn") + '" style="width:' + Math.min(100, Math.round(u)) + '%"></b></i><span>' + Math.round(u) + '%</span></div>']; });
-    return sheet("Resource allocation · last four weeks", tbl(["Name", "Department", "Active projects", "#Logged hours", "Utilisation of " + cap + " h"], rows) + '<div class="pad" style="color:var(--muted);font-size:13px">Logged hours include drafts and submitted weeks that your role can see.</div>');
-  };
 
   /* ---------- tasks ---------- */
   var TST = ["Not started", "In progress", "Done", "On hold"];

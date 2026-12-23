@@ -426,3 +426,50 @@ def test_a_project_holds_thousands_of_drawings():
     assert r.headers["content-encoding"] == "gzip"
     gm.delete("/api/doc/projects/big", headers=H)
     assert put(gm, "config", "main", {"announcement": "x" * 400_000}).status_code == 413
+
+
+def test_resource_plan_permissions():
+    gm, lead, eng, other = client("gm@demo.example"), client("leader@demo.example"), client("engineer1@demo.example"), client("str-leader@demo.example")
+    put(gm, "projects", "ra", {"id": "ra", "name": "Arch job", "depts": ["Architecture"], "members": []})
+    put(gm, "projects", "rs", {"id": "rs", "name": "Struct job", "depts": ["Structural"], "members": []})
+    row = {"id": "r1", "p": "ra", "from": "2027-01-03", "to": "2027-02-04", "pct": 60, "note": ""}
+    assert "ra" not in eng.get("/api/state").json()["data"]["projects"]
+    # a leader plans their own people, on projects they can open; nobody plans themselves
+    assert put(lead, "alloc", "arc-01", {"rows": [row]}).status_code == 200
+    assert put(lead, "alloc", "arc-01", {"rows": [row, {**row, "id": "r2", "p": "rs"}]}).status_code == 403
+    for c, seat in ((lead, "arc-lead"), (eng, "arc-01"), (other, "arc-01"), (lead, "str-lead")):
+        assert put(c, "alloc", seat, {"rows": []}).status_code == 403
+    # incomplete rows are refused
+    for bad in ({"pct": 0}, {"pct": 101}, {"pct": "60"}, {"pct": True}, {"to": "2027-01-01"}, {"from": "soon"}, {"p": "gone"}, {"id": ""}):
+        assert put(gm, "alloc", "arc-01", {"rows": [{**row, **bad}]}).status_code == 403, bad
+    assert put(gm, "alloc", "arc-01", {"rows": [row, row]}).status_code == 403
+    # the person sees their own plan and the project they were planned on; colleagues and other leaders do not
+    j = eng.get("/api/state").json()["data"]
+    assert j["alloc"]["arc-01"]["rows"][0]["pct"] == 60 and "ra" in j["projects"]
+    assert "arc-01" not in client("engineer2@demo.example").get("/api/state").json()["data"]["alloc"]
+    assert "arc-01" not in other.get("/api/state").json()["data"]["alloc"]
+    # a row on a project the leader cannot open may stay as it is while they change their own
+    assert put(gm, "alloc", "arc-01", {"rows": [row, {**row, "id": "r2", "p": "rs", "pct": 20}]}).status_code == 200
+    assert put(lead, "alloc", "arc-01", {"rows": [{**row, "pct": 70}, {**row, "id": "r2", "p": "rs", "pct": 20}]}).status_code == 200
+    gm.delete("/api/doc/alloc/arc-01", headers=H)
+    for p in ("ra", "rs"):
+        gm.delete("/api/doc/projects/" + p, headers=H)
+
+
+def test_planners_see_when_people_are_away_but_not_why():
+    with db.Session() as s:
+        s.add(db.User(email="planner@demo.example", name="Planner", password_hash=hash_pw(PW), role="pm", seat="str-lead", must_change=False))
+        s.commit()
+    eng, lead, pm = client("engineer1@demo.example"), client("leader@demo.example"), client("planner@demo.example")
+    old = eng.get("/api/state").json()["data"]
+    reqs = ((old["leave"].get("arc-01") or {}).get("requests") or [])
+    new = [{"id": "aw1", "type": "Sick leave", "from": "2027-03-07", "to": "2027-03-09", "reason": "private matter"},
+           {"id": "aw2", "type": "Annual leave", "from": "2027-04-04", "to": "2027-04-05", "reason": ""}]
+    assert put(eng, "leave", "arc-01", {"requests": reqs + new}).status_code == 200
+    items = ((old["leaveapp"].get("arc-01") or {}).get("items") or {})
+    assert put(lead, "leaveapp", "arc-01", {"items": {**items, "aw1": {"status": "approved"}}}).status_code == 200
+    r = pm.get("/api/state")
+    assert ["2027-03-07", "2027-03-09"] in r.json()["away"]["arc-01"] and "2027-04-04" not in r.text
+    assert "private matter" not in r.text and "arc-01" not in r.json()["data"]["leave"]
+    assert eng.get("/api/state").json()["away"] == {}
+    assert put(pm, "config", "holidays", {"list": []}).status_code == 200 and put(lead, "config", "holidays", {"list": []}).status_code == 403

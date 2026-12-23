@@ -1,7 +1,7 @@
 (function(){
 "use strict";
 var FIRST="2026-11";
-var COLS=["roster","cards","links","claims","entries","staged","projects","config","time","approvals","objectives","okpis","employees","pay","attendance","leave","leaveapp","tasks","finance","tickets","appraisals","delegations","projlog"];
+var COLS=["roster","cards","links","claims","entries","staged","projects","config","time","approvals","objectives","okpis","employees","pay","attendance","leave","leaveapp","tasks","finance","tickets","appraisals","delegations","projlog","alloc"];
 /* links (seat = person id), claims and staged are filled by api.js; they exist only for compatibility. */
 var $=function(s){return document.querySelector(s)};
 function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
@@ -12,7 +12,7 @@ function plabel(p){return MON[+p.slice(5)-1]+" "+p.slice(0,4)}
 function clone(o){return JSON.parse(JSON.stringify(o||{}))}
 
 var S={db:null,user:null,ready:false,me:{id:null,isOwner:false,canEdit:false,name:""},
-  roster:{},cards:{},links:{},claims:{},entries:{},staged:{},projects:{},config:{},time:{},approvals:{},objectives:{},okpis:{},employees:{},pay:{},attendance:{},leave:{},leaveapp:{},tasks:{},finance:{},tickets:{},appraisals:{},delegations:{},projlog:{},oedit:null,week:"",psel:null,pedit:null,ptab:"overview",dedit:null,tsel:null,tform:null,otform:null,loaded:{},slow:false,err:"",fresh:0,
+  roster:{},cards:{},links:{},claims:{},entries:{},staged:{},projects:{},config:{},time:{},approvals:{},objectives:{},okpis:{},employees:{},pay:{},attendance:{},leave:{},leaveapp:{},tasks:{},finance:{},tickets:{},appraisals:{},delegations:{},projlog:{},alloc:{},oedit:null,week:"",psel:null,pedit:null,ptab:"overview",dedit:null,tsel:null,tform:null,otform:null,loaded:{},slow:false,err:"",fresh:0,
   period:curPeriod(),viewAs:null,tab:"",sel:null,filter:"",draft:{},draftKey:"",dirty:false,pending:false,
   names:{},namesKey:"",assign:null,moved:{}};
 
@@ -307,8 +307,10 @@ function cfg(){var c=S.config.main||{};return {c:c.cPenalty==null?2:+c.cPenalty,
 /* The server sends each person only their projects (backend/app/perms.py visible_projects). While an Admin previews
    someone, the same rule is applied here, so the preview matches what that person gets. */
 function seesProject(id,pr){var s=S.roster[id];if(!s||s.role==="management")return true;var ppl=[s].concat(s.role==="leader"?descendants(id):[]),ids=ppl.map(function(x){return x.id}),teams=s.role==="leader"?ppl.map(function(x){return x.team}):[];
-  return ids.indexOf(pr.pm)>=0||(pr.members||[]).some(function(m){return ids.indexOf(m)>=0})||(pr.depts||[]).some(function(d){return teams.indexOf(d)>=0})||(pr.deliverables||[]).some(function(d){return d.dept&&teams.indexOf(d.dept)>=0})||((S.tasks[pr.id]||{}).tasks||[]).some(function(k){return ids.indexOf(k.assignee)>=0})}
+  return ids.indexOf(pr.pm)>=0||ids.some(function(i){return plannedOn(pr.id,i)})||(pr.members||[]).some(function(m){return ids.indexOf(m)>=0})||(pr.depts||[]).some(function(d){return teams.indexOf(d)>=0})||(pr.deliverables||[]).some(function(d){return d.dept&&teams.indexOf(d.dept)>=0})||((S.tasks[pr.id]||{}).tasks||[]).some(function(k){return ids.indexOf(k.assignee)>=0})}
 function projects(){return Object.keys(S.projects).map(function(k){return S.projects[k]}).filter(function(pr){return pr&&(!S.viewAs||seesProject(S.viewAs,pr))}).sort(function(a,b){return String(a.name).localeCompare(String(b.name))})}
+/* on the Resource plan for this project: the person can open it and log hours on it, but is not a team member for KPI deductions */
+function plannedOn(pid,id){return ((S.alloc[id]||{}).rows||[]).some(function(r){return r.p===pid})}
 function onProject(pr,id){return (pr.members||[]).indexOf(id)>=0||pr.pm===id}
 
 /* A drawing coded C counts against the department's team leader and every member of that department on the project.
@@ -340,7 +342,7 @@ var OSTC={pending:["Pending","warn"],approved:["Approved","good"],rejected:["Rej
 /* Project hours charged: approved normal hours once, approved overtime twice. */
 function used(pid){var n=0,o=0;for(var u in S.approvals){var a=S.approvals[u]||{},w=a.weeks||{};for(var k in w){var x=w[k];if(x.status==="approved"&&x.totals&&x.totals[pid])n+=+x.totals[pid].n||0}
   var ot=a.ot||{};for(var id in ot){if(ot[id].status==="approved"&&ot[id].p===pid)o+=+ot[id].h||0}}return {n:n,o:o,charged:n+2*o}}
-function myProjects(seatId){return projects().filter(function(pr){return pr.status!=="closed"&&onProject(pr,seatId)})}
+function myProjects(seatId){return projects().filter(function(pr){return pr.status!=="closed"&&(onProject(pr,seatId)||plannedOn(pr.id,seatId))})}
 function pname(id){var p=S.projects[id];return p?p.name:(window.TR&&window.TR.projectNames[id])||"Removed project"}
 function weekNav(){return '<span class="period"><button class="btn sm" data-wk="-1" aria-label="Previous week">‹</button><span style="min-width:150px">'+esc(wkLabel(S.week))+'</span><button class="btn sm" data-wk="1" aria-label="Next week"'+(S.week>=wkStart(new Date())?" disabled":"")+'>›</button></span>'}
 function dayBoxes(tot){var today=iso(new Date());return '<div class="days">'+wkDates(S.week).map(function(d,i){return '<div class="'+(d===today?"today":"")+'"><span class="lbl">'+DAYS[i]+'</span>'+wkDay(S.week,i).getDate()+' '+MON[wkDay(S.week,i).getMonth()]+'<div class="big" style="font-size:18px">'+hrs(tot.day[i])+'h</div></div>'}).join("")+'</div>'}
@@ -910,10 +912,14 @@ function fillClick(t,d){if(S.tab!=="fill")return false;
   return false}
 /* ---------- Year plan: each department's project loading month by month, engineers needed, and deliverables on the months ---------- */
 var HPD=8;/* working hours per engineer per day, Sunday to Thursday */
-function workdays(from,to){if(!from||!to||to<from)return 0;var n=0,d=new Date(from+"T00:00:00"),e=new Date(to+"T00:00:00");while(d<=e){if(WEEKEND.indexOf(d.getDay())<0)n++;d.setDate(d.getDate()+1)}return n}
+/* public holidays are entered under Resource plan and kept in config/holidays */
+function isHoliday(day){return ((S.config.holidays||{}).list||[]).some(function(h){return h.from<=day&&day<=h.to})}
+function workday(d){return WEEKEND.indexOf(d.getDay())<0&&!(S.config.holidays&&isHoliday(iso(d)))}
+function isWorkday(day){return workday(new Date(day+"T00:00:00"))}
+function workdays(from,to){if(!from||!to||to<from)return 0;var n=0,d=new Date(from+"T00:00:00"),e=new Date(to+"T00:00:00");while(d<=e){if(workday(d))n++;d.setDate(d.getDate()+1)}return n}
 function monthSpan(y,m){var f=y+"-"+String(m+1).padStart(2,"0")+"-01",l=iso(new Date(y,m+1,0));return [f,l]}
 /* back from a date by n working days (the day itself counts as the first) */
-function wdBack(day,n){var d=new Date(day+"T00:00:00"),k=0;while(true){if(WEEKEND.indexOf(d.getDay())<0){k++;if(k>=n)break}d.setDate(d.getDate()-1)}return iso(d)}
+function wdBack(day,n){var d=new Date(day+"T00:00:00"),k=0;while(true){if(workday(d)){k++;if(k>=n)break}d.setDate(d.getDate()-1)}return iso(d)}
 /* The department's work on a project, as windows of time with hours, taken from the deliverables schedule:
    each deliverable is worked on from its start (or its due date minus its duration, or the day after the previous due date) up to its due date.
    Hours entered on a deliverable are used as they are; the rest of the department's budget is shared equally by the deliverables without hours.
@@ -949,6 +955,8 @@ function ypPeriods(){var y=S.yy,out=[],today=iso(new Date());
 function loadSpan(pr,dept,from,to){var cap=workdays(from,to)*HPD,h=0,on=[];if(!cap)return null;
   deptSchedule(pr,dept).forEach(function(w){var a=w.from>from?w.from:from,b=w.to<to?w.to:to;if(a>b)return;var tot=workdays(w.from,w.to)||1,inm=workdays(a,b)||(w.from===w.to?1:0);if(!inm)return;h+=w.h*inm/tot;if(w.name)on.push(w.name)});
   return h||on.length?{h:h,fte:h/cap,on:on}:null}
+/* hours a department still has to work on a project between two dates; deliverables already sent need no more work */
+function needHours(pr,dept,from,to){var h=0;deptSchedule(pr,dept).forEach(function(w){if(w.d&&w.d.status==="Issued")return;var a=w.from>from?w.from:from,b=w.to<to?w.to:to;if(a>b)return;var inm=workdays(a,b)||(w.from===w.to?1:0);if(inm)h+=w.h*inm/(workdays(w.from,w.to)||1)});return h}
 function delivSpan(pr,dept,from,to){return (pr.deliverables||[]).map(function(d,i){return {pr:pr,d:d,i:i}}).filter(function(x){var u=String(x.d.due||"");return (!dept||x.d.dept===dept)&&u>=from&&u<=to})}
 function viewYear(c){
   var now=new Date(),wk=S.yview==="week";if(!S.yy)S.yy=now.getFullYear();if(S.yq==null)S.yq=Math.floor(now.getMonth()/3);
@@ -1000,7 +1008,7 @@ function ypClick(t,d){
 
 /* ---------- alarms for heads: KPIs to fill, timesheets to approve, daily logging, performance, leave, projects ---------- */
 var WEEKEND=[5,6];/* Friday and Saturday */
-function lastWorkday(){var d=new Date();d.setDate(d.getDate()-1);while(WEEKEND.indexOf(d.getDay())>=0)d.setDate(d.getDate()-1);return d}
+function lastWorkday(){var d=new Date();d.setDate(d.getDate()-1);while(!workday(d))d.setDate(d.getDate()-1);return d}
 function dueIn(s,p){return kpisOf(s).some(function(k){return isDue(k,p)})}
 function onLeave(seat,day){return ((S.leave[seat]||{}).requests||[]).some(function(r){var d=((S.leaveapp[seat]||{}).items||{})[r.id];return d&&d.status==="approved"&&r.from<=day&&day<=(r.to||r.from)})}
 function heads(){return seats().filter(function(s){return !s.vacant&&reportsOf(s.id).some(function(k){return !k.vacant})})}
@@ -1031,7 +1039,7 @@ function alarmsFor(sid){var out=[],me=S.roster[sid];if(!me)return out;
   projAlerts(sid).forEach(function(x){add(x.level>=100?"bad":x.level>=85?"warn":"info","Projects",alertText(x),"projects")});
   if(me.role==="leader"||me.role==="management"){var today=iso(now),late=[];projects().forEach(function(pr){if(pr.status==="closed")return;(pr.deliverables||[]).forEach(function(d){if(d.dept===me.team&&d.status!=="Issued"&&d.due&&d.due<today)late.push(d.name)})});
     if(late.length)add("bad","Deliverables",late.length+" "+me.team+" deliverable"+(late.length>1?"s are":" is")+" overdue","deliverables",late)}
-  return out}
+  return out.concat(window.RESX.alarms(sid))}
 function alarmCount(list){return list.filter(function(x){return x.sev!=="info"}).length}
 var SEVL={bad:"Urgent",warn:"To do",info:"For information"};
 function alarmList(list){if(!list.length)return '<div class="empty">No alarms — everything is up to date.</div>';
@@ -1039,7 +1047,7 @@ function alarmList(list){if(!list.length)return '<div class="empty">No alarms �
 function finAlarms(c){return window.FINX.alerts(c).map(function(a){return {sev:a.sev,cat:"Finance",text:a.text,tab:a.tab,names:[]}})}
 function viewNotify(c){var sid=c.seatId,mine=finAlarms(c).concat(alarmsFor(sid)),h='<section class="sheet"><h2>My alarms<span class="sp"></span><span class="hint0">'+alarmCount(mine)+' to act on</span></h2>'+alarmList(mine)+'</section>';
   if(c.eff==="management"){var hs=heads().filter(function(s){return s.id!==sid}).map(function(s){var l=alarmsFor(s.id);return {s:s,l:l,bad:l.filter(function(x){return x.sev==="bad"}).length,warn:l.filter(function(x){return x.sev==="warn"}).length}}).sort(function(a,b){return b.bad-a.bad||b.warn-a.warn});
-    var cats=["KPIs","Timesheets","Daily performance","Performance","Leave","Projects","Deliverables"];
+    var cats=["KPIs","Timesheets","Daily performance","Performance","Leave","Projects","Deliverables","Resources"];
     h+='<section class="sheet"><h2>All heads · alarms<span class="sp"></span><span class="hint0">'+hs.filter(function(x){return x.bad}).length+' of '+hs.length+' heads have urgent items</span></h2><div class="scroll"><table><thead><tr><th>Head</th>'+cats.map(function(t){return '<th>'+t+'</th>'}).join("")+'<th></th></tr></thead><tbody>'
       +hs.map(function(x){return '<tr class="'+(S.nhead===x.s.id?"sel":"")+'"><td><b>'+esc(x.s.name)+'</b><span class="t2">'+esc(x.s.title)+'</span></td>'+cats.map(function(t){var it=x.l.filter(function(y){return y.cat===t});if(!it.length)return '<td><span class="ok-dot" title="Nothing">✓</span></td>';var sev=it.some(function(y){return y.sev==="bad"})?"bad":it.some(function(y){return y.sev==="warn"})?"warn":"";return '<td><span class="chip '+sev+'" title="'+esc(it.map(function(y){return y.text}).join(" · "))+'">'+it.length+'</span></td>'}).join("")
         +'<td><button class="btn sm" data-nhead="'+esc(x.s.id)+'">'+(S.nhead===x.s.id?"Hide":"Details")+'</button></td></tr>'+(S.nhead===x.s.id?'<tr class="sel"><td colspan="'+(cats.length+2)+'">'+alarmList(x.l)+'</td></tr>':"")}).join("")+'</tbody></table></div><p class="pad hint0">Each head sees their own alarms in Notifications and on Home. Rules: KPIs entered by the 5th and signed off by the 8th; timesheets approved weekly; every working day (Sunday to Thursday) each person logs their hours; an off-track result needs an action plan by the 10th.</p></section>'}
@@ -1296,6 +1304,6 @@ function boot(){
 }
 window.TRrender=render;window.TRstate=S;
 window.TRapp={budgetTotal:budgetTotal,editing:function(){/* a button waiting for its second, confirming click also holds a refresh, for up to a minute */
-  S.armed=$('#view [data-sure="1"]')?(S.armed||0)+1:0;return S.typing||!!S.pedit||(S.armed>0&&S.armed<4)},projName:pname,uidOfSeat:uidOfSeat,alarmsFor:alarmsFor,alarmCount:alarmCount,reportsOf:reportsOf,lineMgr:lineMgr,projAlerts:projAlerts,alertText:alertText,readAlerts:readAlerts,markAlerts:markAlerts,needsJust:needsJust,esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,statusOf:statusOf,isBad:isBad,MON:MON};
+  S.armed=$('#view [data-sure="1"]')?(S.armed||0)+1:0;return S.typing||!!S.pedit||(S.armed>0&&S.armed<4)},projName:pname,uidOfSeat:uidOfSeat,alarmsFor:alarmsFor,alarmCount:alarmCount,reportsOf:reportsOf,lineMgr:lineMgr,projAlerts:projAlerts,alertText:alertText,readAlerts:readAlerts,markAlerts:markAlerts,needsJust:needsJust,esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,plannedOn:plannedOn,needHours:needHours,ypDepts:ypDepts,finishOf:finishOf,workdays:workdays,isWorkday:isWorkday,shortName:shortName,statusOf:statusOf,isBad:isBad,MON:MON};
 boot();
 })();

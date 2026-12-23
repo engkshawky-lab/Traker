@@ -5,7 +5,7 @@
   "use strict";
   var $ = function (s) { return document.querySelector(s); };
   function esc(v) { return String(v == null ? "" : v).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
-  var COLS = ["roster", "cards", "links", "claims", "entries", "staged", "projects", "config", "time", "approvals", "objectives", "okpis", "employees", "pay", "attendance", "leave", "leaveapp", "tasks", "finance", "tickets", "appraisals", "delegations", "projlog"];
+  var COLS = ["roster", "cards", "links", "claims", "entries", "staged", "projects", "config", "time", "approvals", "objectives", "okpis", "employees", "pay", "attendance", "leave", "leaveapp", "tasks", "finance", "tickets", "appraisals", "delegations", "projlog", "alloc"];
   var me = null, subs = {}, last = {}, ready, readyP = new Promise(function (r) { ready = r; });
   var U = { list: null, roles: {}, note: "", err: "" };
 
@@ -46,7 +46,7 @@
         h[k] = old && old.v === s.versions[c][id] ? old : { v: s.versions[c][id], t: JSON.stringify(got) };
       });
     });
-    store = next; held = h; versions = s.versions; window.TR.projectNames = s.projectNames || {};
+    store = next; held = h; versions = s.versions; window.TR.projectNames = s.projectNames || {}; window.TR.away = s.away || {};
     dispatch(next);
   }
   function refresh() {
@@ -297,7 +297,7 @@
   });
 
   window.TR = {
-    projectNames: {}, api: api, refresh: function () { return reload(); },
+    projectNames: {}, away: {}, api: api, refresh: function () { return reload(); },
     usersHtml: usersHtml,
     whoHtml: function () { return me ? '<span>' + esc(me.name) + ' · ' + esc(me.roleName) + '</span><button class="btn sm" id="tr-pw">Password</button><button class="btn sm" id="tr-logout">Sign out</button>' : ""; }
   };

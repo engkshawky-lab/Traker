@@ -29,7 +29,7 @@
   function icon(name, size) { return '<svg class="ic" width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[name] || P.list) + '</svg>'; }
   var NAVICON = { home: "home", my: "target", hours: "clock", month: "calendar", requests: "sun", attendance: "check", perf: "star", tickets: "ticket", directory: "people",
     team: "people", fill: "target", notify: "bell", teamreq: "sun", appraise: "star", deleg: "swap", projects: "folder", deliverables: "check", yearplan: "calendar", tasks: "list", taskprog: "chart", objectives: "flag", company: "chart", exec: "chart",
-    depts: "chart", resources: "people", budgets: "money", contracts: "folder", invoices: "money", expenses: "money", changelog: "clock", cash: "money", rates: "money", employees: "people", attadmin: "check", payroll: "lock",
+    depts: "chart", resources: "people", resplan: "people", capacity: "chart", myload: "clock", budgets: "money", contracts: "folder", invoices: "money", expenses: "money", changelog: "clock", cash: "money", rates: "money", employees: "people", attadmin: "check", payroll: "lock",
     otan: "clock", access: "lock", org: "gear", templates: "book", apptpl: "book", roleperm: "lock", logins: "lock" };
 
   /* ---------- a simpler menu: everyday items first, the rest under "More" ---------- */
@@ -173,7 +173,7 @@
       h += '<section class="card c1"><h3>' + icon("target") + ' My KPIs · ' + esc(A.plabel(prev)) + '</h3>' + ring(sc, "attainment", bandColor(sc))
         + '<p>' + (sc == null ? (c.seat.manager ? "Your manager has not filled last month's results yet." : "Record last month's results on your job card.") : sc >= 90 ? "On track — well done!" : sc >= 70 ? "At risk — talk to your manager about support." : "Off track — let's agree a plan together.") + (ded ? ' <b class="neg">−' + ded + ' quality points.</b>' : '') + '</p><a class="btn sm" href="#my">See my job card</a></section>';
       h += '<section class="card c2"><h3>' + icon("clock") + ' This week</h3>' + weekBars(c) + '<a class="btn sm" href="#hours">Open my timesheet</a></section>';
-      var prs = A.projects().filter(function (p) { return p.status !== "closed" && A.onProject(p, c.seatId); });
+      var prs = A.projects().filter(function (p) { return p.status !== "closed" && (A.onProject(p, c.seatId) || A.plannedOn(p.id, c.seatId)); });
       h += '<section class="card c3"><h3>' + icon("folder") + ' My projects</h3>' + (prs.length ? '<ul class="plist">' + prs.slice(0, 5).map(function (p) { var due = (p.deliverables || []).filter(function (d) { return d.status !== "Issued" && d.due; }).map(function (d) { return d.due; }).sort()[0]; return '<li><b>' + esc(p.code || "") + '</b> ' + esc(p.name) + (due ? '<span>next due ' + esc(due) + '</span>' : '') + '</li>'; }).join("") + '</ul>' : '<p>No projects assigned to you yet.</p>') + '<a class="btn sm" href="#projects">All projects</a></section>';
     }
     if (c.eff === "leader" || c.eff === "management") {

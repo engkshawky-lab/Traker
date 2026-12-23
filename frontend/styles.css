@@ -374,3 +374,15 @@ dialog.clash::backdrop{background:rgba(0,0,0,.45)}
 dialog.clash h2,dialog.clash p{margin:0;padding:16px 16px 0}
 dialog.clash .scroll{margin-top:12px;max-height:50vh;overflow:auto}
 .chg{font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+
+/* resource plan */
+table.rplan{font-size:13px;width:100%}table.rplan th,table.rplan td{padding:6px 5px}table.rplan th:not(:first-child),table.rplan td:not(:first-child){text-align:center}
+table.rplan th:first-child,table.rplan td:first-child{min-width:180px;text-align:left}table.rplan th.now{color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
+table.rplan .rdept th,table.rplan .rdept td{background:var(--sunk);font-weight:600}table.rplan .rdept .t2{font-weight:400}
+table.rplan td.rc{min-width:58px;border-left:1px solid var(--line)}table.rplan td.rc .t2{font-size:11px;white-space:nowrap}table.rplan td.rc button{all:unset;display:block;width:100%;min-height:32px;box-sizing:border-box;cursor:pointer}table.rplan td.rc button:focus-visible,.lnk:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.rc.full,.rkey .full{background:var(--good-soft)}.rc.part,.rkey .part{background:var(--accent-soft)}.rc.over,.rkey .over{background:var(--bad-soft);color:var(--bad);font-weight:600}.rc.none,.rkey .none{color:var(--muted)}.rc.off,.rkey .off{background:var(--sunk);color:var(--muted)}
+table.rplan.cap td.rc{white-space:nowrap}table.rplan.cap td:last-child:not(.rc){text-align:left;min-width:150px}
+.rkey{display:flex;flex-wrap:wrap;gap:8px;font-size:12px}.rkey span{padding:3px 8px;border:1px solid var(--line);border-radius:6px}
+.lnk{all:unset;cursor:pointer}.lnk:hover b{text-decoration:underline}
+table.rplan th:first-child,table.rplan td:first-child{padding-left:16px}table.rplan .rdept .t2{display:inline;margin-left:8px}.filters>b.mono{align-self:center}
+table.rplan tr.sel td.rc.part{background:var(--accent-soft)}
