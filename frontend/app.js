@@ -1305,5 +1305,6 @@ function boot(){
 window.TRrender=render;window.TRstate=S;
 window.TRapp={budgetTotal:budgetTotal,editing:function(){/* a button waiting for its second, confirming click also holds a refresh, for up to a minute */
   S.armed=$('#view [data-sure="1"]')?(S.armed||0)+1:0;return S.typing||!!S.pedit||(S.armed>0&&S.armed<4)},projName:pname,uidOfSeat:uidOfSeat,alarmsFor:alarmsFor,alarmCount:alarmCount,reportsOf:reportsOf,lineMgr:lineMgr,projAlerts:projAlerts,alertText:alertText,readAlerts:readAlerts,markAlerts:markAlerts,needsJust:needsJust,esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,plannedOn:plannedOn,needHours:needHours,ypDepts:ypDepts,finishOf:finishOf,workdays:workdays,isWorkday:isWorkday,shortName:shortName,statusOf:statusOf,isBad:isBad,MON:MON};
-boot();
+/* the screens live in the files loaded after this one: start only when all of them are in, however slow the connection */
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot();
 })();
