@@ -7,6 +7,8 @@ import datetime
 import html
 import math
 
+from . import rfis
+
 BAD, WARN, GOOD, NONE = "bad", "warn", "good", ""
 RANK = {NONE: 0, GOOD: 1, WARN: 2, BAD: 3}
 AREAS = ("time", "hours", "money", "quality")
@@ -255,6 +257,13 @@ def build(docs, today, before=None):
     final = sum(1 for k in carded if (((get("entries").get(k) or {}).get("periods") or {}).get(prev) or {}).get("status") == "final")
     if carded and final < len(carded) and today.day > 5:
         add(BAD if today.day > 8 else WARN, f"KPI results of {day(prev + '-01'):%B} are final for {final} of {len(carded)} people", "company")
+    late_rfis = [(p, r) for k, p in live.items() for r in (get("rfis").get(k) or {}).get("items") or [] if rfis.overdue(r, today.isoformat())]
+    if late_rfis:
+        names = {}
+        for p, _ in late_rfis:
+            names[p.get("code") or p.get("name") or ""] = names.get(p.get("code") or p.get("name") or "", 0) + 1
+        add(BAD if any(r["due"] < (today - datetime.timedelta(days=7)).isoformat() for _, r in late_rfis) else WARN,
+            f"{plural(len(late_rfis), 'RFI')} past the answer date: " + ", ".join(f"{k} ({n})" for k, n in sorted(names.items(), key=lambda x: -x[1])[:6]), "rfis")
     # people planned over 100% on any working day of the next four weeks
     busy = []
     for k in people:

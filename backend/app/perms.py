@@ -7,6 +7,8 @@ reporting line in `roster`, plus any approval delegation in force.
 """
 import datetime
 
+from . import rfis
+
 ROLES = {
     "admin": "Admin",
     "executive": "Executive Management",
@@ -19,10 +21,10 @@ ROLES = {
 }
 COLLECTIONS = ["roster", "cards", "entries", "time", "approvals", "projects", "config", "objectives", "okpis",
                "employees", "pay", "attendance", "leave", "leaveapp", "tasks", "finance", "tickets", "appraisals",
-               "delegations", "projlog", "alloc"]
+               "delegations", "projlog", "alloc", "rfis"]
 OPEN_READ = {"roster", "cards", "objectives", "okpis", "employees", "delegations"}
 # keyed by project id: read only by people who may see that project
-BY_PROJECT = {"projects", "projlog", "tasks"}
+BY_PROJECT = {"projects", "projlog", "tasks", "rfis"}
 ALL_PROJECTS = {"admin", "executive", "pm", "doc_control", "hr", "accountant"}
 # who, besides the person and their managers, reads each personal collection
 PERSONAL = {
@@ -263,6 +265,8 @@ def can_write(user, coll, doc_id, new, old, ctx, related=None):
         return all(role == "admin" or (user.seat and j.get("seat") == user.seat) for j in new_j[len(old_j):])
     if coll == "tasks":
         return role in ("admin", "executive", "pm", "doc_control", "team_leader")
+    if coll == "rfis":
+        return (new is None or doc_id in (ctx.get("projects") or {})) and rfis.can_write(user, new, old)
     if coll == "finance":
         return role in ("admin", "executive", "accountant")
     if coll == "config":

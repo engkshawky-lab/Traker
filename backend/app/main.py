@@ -12,16 +12,17 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
-from . import db, history, perms, report
+from . import db, history, perms, report, rfis
 from .db import Doc, Session, User
 
 COOKIE = "tr_session"
 TOKEN_HOURS = 12
 MAX_BODY = 300_000
 # one project holds all its submittals and drawings: about 5,000 drawings fit
-MAX_DOC = {"projects": 1_500_000, "tasks": 600_000, "finance": 1_000_000}
+MAX_DOC = {"projects": 1_500_000, "tasks": 600_000, "finance": 1_000_000, "rfis": 1_500_000}
 ID_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,80}$")
 EMAIL_RE = re.compile(r"^[^@\s]{1,100}@[^@\s]{1,100}\.[^@\s]{1,20}$")
 FRONTEND = os.environ.get("TR_FRONTEND_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "frontend")
@@ -381,6 +382,8 @@ async def put_doc(coll: str, doc_id: str, request: Request, u: User = Depends(cu
         related = db.get_doc(s, RELATED[coll], doc_id) if coll in RELATED else None
         if not perms.can_write(u, coll, doc_id, new, old, ctx, related):
             raise HTTPException(403, "Your role does not allow this change")
+        if coll == "rfis":
+            rfis.number(new, old, ctx["projects"][doc_id].get("code"))
         try:
             version = db.put_doc(s, coll, doc_id, new, u)
             s.commit()
@@ -406,6 +409,115 @@ def delete_doc(coll: str, doc_id: str, request: Request, u: User = Depends(curre
         db.delete_doc(s, row, u)
         s.commit()
     return {"ok": True}
+
+
+# ---------- files attached to RFIs ----------
+def open_project(s, u, pid):
+    if u.must_change:
+        raise HTTPException(403, "Change your password first")
+    ctx = load_ctx(s, "projects")
+    if pid not in ctx["projects"] or not perms.sees_project(u, pid, ctx):
+        raise HTTPException(404, "Not found")
+
+
+def files_used(s):
+    return int(s.query(func.coalesce(func.sum(db.StoredFile.size), 0)).scalar())
+
+
+@app.post("/api/files")
+async def new_file(request: Request, u: User = Depends(current_user)):
+    """Step one of an upload: name and size. The browser then sends the content in parts."""
+    data = await body_json(request, 5000)
+    name = re.sub(r"[\x00-\x1f\x7f/\\\\\u200e\u200f\u202a-\u202e\u2066-\u2069]+", " ", str(data.get("name") or "")).strip()[-200:]
+    size, pid = data.get("size"), str(data.get("project") or "")
+    with Session() as s:
+        open_project(s, u, pid)
+        if u.role not in rfis.RAISE:
+            raise HTTPException(403, "Your role does not allow adding files")
+        if rfis.ext_of(name) not in rfis.EXT:
+            raise HTTPException(400, "This type of file is not accepted. Use PDF, drawings, models, Office files, pictures or a ZIP.")
+        if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+            raise HTTPException(400, "The file is empty")
+        if size > rfis.MAX_FILE:
+            raise HTTPException(413, f"The file is larger than {rfis.MAX_FILE // 1_000_000} MB. Keep it on SharePoint and paste its link in the RFI.")
+        if files_used(s) + size > rfis.limit_bytes():
+            raise HTTPException(507, "The space for files is full. Keep the file on SharePoint and paste its link in the RFI, and tell the administrator.")
+        f = db.StoredFile(id=secrets.token_urlsafe(18), project=pid, name=name, size=size, parts=-(-size // rfis.PART), user_id=u.id)
+        s.add(f)
+        s.commit()
+        return {"id": f.id, "name": name, "size": size, "part": rfis.PART, "parts": f.parts}
+
+
+@app.put("/api/files/{fid}/{n}")
+async def put_file_part(fid: str, n: int, request: Request, u: User = Depends(current_user)):
+    raw = b""
+    async for piece in request.stream():
+        raw += piece
+        if len(raw) > rfis.PART:
+            raise HTTPException(413, "Too large")
+    with Session() as s:
+        f = s.get(db.StoredFile, fid)
+        if not f or f.user_id != u.id or u.must_change:
+            raise HTTPException(404, "Not found")
+        if f.ready:
+            return {"ready": True}
+        if not 0 <= n < f.parts or len(raw) != min(rfis.PART, f.size - n * rfis.PART):
+            raise HTTPException(400, "The file did not arrive whole. Try again.")
+        old = s.get(db.FilePart, (fid, n))
+        if old:
+            old.data = raw
+        else:
+            s.add(db.FilePart(file_id=fid, n=n, data=raw))
+        s.flush()
+        f.ready = s.query(db.FilePart.n).filter(db.FilePart.file_id == fid).count() == f.parts
+        s.commit()
+        return {"ready": f.ready}
+
+
+def file_for(s, u, fid):
+    f = s.get(db.StoredFile, fid)
+    if not f or not f.ready:
+        raise HTTPException(404, "This file is not on the platform any more")
+    open_project(s, u, f.project)
+    return f
+
+
+@app.get("/api/files/{fid}")
+def file_info(fid: str, u: User = Depends(current_user)):
+    with Session() as s:
+        f = file_for(s, u, fid)
+        return {"id": f.id, "name": f.name, "size": f.size, "parts": f.parts}
+
+
+@app.get("/api/files/{fid}/{n}")
+def get_file_part(fid: str, n: int, u: User = Depends(current_user)):
+    with Session() as s:
+        file_for(s, u, fid)
+        part = s.get(db.FilePart, (fid, n))
+        if not part:
+            raise HTTPException(404, "Not found")
+        # always a download, never shown as a page from this address
+        return Response(part.data, media_type="application/octet-stream", headers={"Content-Disposition": "attachment", "Content-Encoding": "identity"})
+
+
+def sweep_files(today=None):
+    """Called every morning: removes uploads that were never finished or attached, and files whose RFI was deleted 30 days ago."""
+    today = today or cairo_today()
+    F, gone = db.StoredFile, 0
+    with Session() as s:
+        live = db.load_collection(s, "projects")
+        used = {f.get("id") for pid, d in db.load_collection(s, "rfis").items() if pid in live for r in d.get("items") or [] for f in r.get("files") or []}
+        for f in s.query(F).all():
+            if f.id in used:
+                f.lost = ""
+            elif not f.lost:
+                f.lost = today.isoformat()
+            elif f.lost <= (today - datetime.timedelta(days=rfis.KEEP_LOST if f.ready else 1)).isoformat():
+                s.query(db.FilePart).filter(db.FilePart.file_id == f.id).delete(synchronize_session=False)
+                s.delete(f)
+                gone += 1
+        s.commit()
+    return gone
 
 
 SEED_COLLECTIONS = ("cards", "roster", "objectives", "okpis")

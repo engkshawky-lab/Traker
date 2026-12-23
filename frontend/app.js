@@ -1,7 +1,7 @@
 (function(){
 "use strict";
 var FIRST="2026-11";
-var COLS=["roster","cards","links","claims","entries","staged","projects","config","time","approvals","objectives","okpis","employees","pay","attendance","leave","leaveapp","tasks","finance","tickets","appraisals","delegations","projlog","alloc"];
+var COLS=["roster","cards","links","claims","entries","staged","projects","config","time","approvals","objectives","okpis","employees","pay","attendance","leave","leaveapp","tasks","finance","tickets","appraisals","delegations","projlog","alloc","rfis"];
 /* links (seat = person id), claims and staged are filled by api.js; they exist only for compatibility. */
 var $=function(s){return document.querySelector(s)};
 function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
@@ -12,7 +12,7 @@ function plabel(p){return MON[+p.slice(5)-1]+" "+p.slice(0,4)}
 function clone(o){return JSON.parse(JSON.stringify(o||{}))}
 
 var S={db:null,user:null,ready:false,me:{id:null,isOwner:false,canEdit:false,name:""},
-  roster:{},cards:{},links:{},claims:{},entries:{},staged:{},projects:{},config:{},time:{},approvals:{},objectives:{},okpis:{},employees:{},pay:{},attendance:{},leave:{},leaveapp:{},tasks:{},finance:{},tickets:{},appraisals:{},delegations:{},projlog:{},alloc:{},oedit:null,week:"",psel:null,pedit:null,ptab:"overview",dedit:null,tsel:null,tform:null,otform:null,loaded:{},slow:false,err:"",fresh:0,
+  roster:{},cards:{},links:{},claims:{},entries:{},staged:{},projects:{},config:{},time:{},approvals:{},objectives:{},okpis:{},employees:{},pay:{},attendance:{},leave:{},leaveapp:{},tasks:{},finance:{},tickets:{},appraisals:{},delegations:{},projlog:{},alloc:{},rfis:{},oedit:null,week:"",psel:null,pedit:null,ptab:"overview",dedit:null,tsel:null,tform:null,otform:null,loaded:{},slow:false,err:"",fresh:0,
   period:curPeriod(),viewAs:null,tab:"",sel:null,filter:"",draft:{},draftKey:"",dirty:false,pending:false,
   names:{},namesKey:"",assign:null,moved:{}};
 
@@ -503,6 +503,7 @@ function projDetail(c,pr,wide){
   if(S.ptab==="deliv")return h+delivTab(c,pr)+'</section>';
   if(S.ptab==="hours")return h+budgetBlock(c,pr)+'<h2 class="subh">Hours by department and task</h2>'+hoursTab(c,pr)+'</section>';
   if(S.ptab==="vo")return h+voTab(c,pr)+'</section>';
+  if(S.ptab==="rfi")return h+window.RFIX.tab(c,pr.id)+'</section>';
   h+=wide?'<div class="tiles"><div><span class="lbl">Project hours</span><div class="big">'+hrs(budgetTotal(pr))+'</div></div><div><span class="lbl">Normal logged</span><div class="big">'+hrs(b.u.n)+'</div></div><div><span class="lbl">Overtime × 2</span><div class="big">'+hrs(b.u.o)+' → '+hrs(b.u.o*2)+'</div></div><div><span class="lbl">Hours left</span><div class="big" style="color:var(--'+(b.left<0?"bad":"ink")+')">'+hrs(b.left)+'</div></div></div>'
     :'<div class="tiles"><div><span class="lbl">Deliverables issued</span><div class="big">'+ds.done+' / '+ds.n+'</div></div><div><span class="lbl">My approved hours</span><div class="big">'+hrs(mine)+'</div></div><div><span class="lbl">Start</span><div class="big" style="font-size:16px">'+esc(pr.start||"—")+'</div></div><div><span class="lbl">Finish</span><div class="big" style="font-size:16px">'+esc(pr.end||"—")+'</div></div></div>';
   h+='<div class="form"><div><span class="lbl">Project manager</span>'+esc(pm?pm.name:"—")+'</div><div><span class="lbl">Departments</span>'+esc((pr.depts||[]).join(", ")||"—")+'</div><div><span class="lbl">Time</span><span class="mono">'+esc(pr.start||"—")+' → '+esc(pr.end||"—")+'</span></div><div><span class="lbl">Status</span>'+esc(pr.status==="closed"?"Closed":"Active")+'</div><div><span class="lbl">Client</span>'+esc(pr.client||"—")+'</div><div><span class="lbl">Project number · duration</span><span class="mono">'+esc(pr.number||"—")+' · '+esc(pr.days===""||pr.days==null?"—":pr.days+" days")+'</span></div><div class="full"><span class="lbl">Scope</span>'+esc(pr.scope||"—")+'</div>';
@@ -749,7 +750,7 @@ var CODES=["A","B","C","D","Rejected"];
 /* Review codes that take KPI points off; set under Projects, Rules. */
 function badCodes(){var c=S.config.main&&S.config.main.penaltyCodes;return c&&c.length?c:["C"]}
 function isBad(code){return badCodes().indexOf(code)>=0}
-function ptabs(pr){var cur=S.ptab||"overview";return '<nav class="ptabs" aria-label="Project sections">'+[["overview","Overview"],["deliv","Deliverable tracker"],["hours","Hours and budget"],["vo","Variation orders"]].map(function(x){return '<a href="#projects" data-ptab="'+x[0]+'"'+(x[0]===cur?' aria-current="page"':"")+'>'+x[1]+'</a>'}).join("")+'</nav>'}
+function ptabs(pr){var cur=S.ptab||"overview";return '<nav class="ptabs" aria-label="Project sections">'+[["overview","Overview"],["deliv","Deliverable tracker"],["hours","Hours and budget"],["vo","Variation orders"],["rfi","RFIs"+(window.RFIX.open(pr.id)?" ("+window.RFIX.open(pr.id)+")":"")]].map(function(x){return '<a href="#projects" data-ptab="'+x[0]+'"'+(x[0]===cur?' aria-current="page"':"")+'>'+x[1]+'</a>'}).join("")+'</nav>'}
 /* Who a C code on this deliverable counts against: the department's team leader and that department's members on the project. */
 function hitBy(pr,d){return seats().filter(function(s){return !s.vacant&&s.team===d.dept&&((pr.members||[]).indexOf(s.id)>=0||s.role==="leader")})}
 /* Figures the KPI cards can use: first-time-right = reviewed drawings coded A or B; on time = issued on or before the due date. */
@@ -1039,7 +1040,7 @@ function alarmsFor(sid){var out=[],me=S.roster[sid];if(!me)return out;
   projAlerts(sid).forEach(function(x){add(x.level>=100?"bad":x.level>=85?"warn":"info","Projects",alertText(x),"projects")});
   if(me.role==="leader"||me.role==="management"){var today=iso(now),late=[];projects().forEach(function(pr){if(pr.status==="closed")return;(pr.deliverables||[]).forEach(function(d){if(d.dept===me.team&&d.status!=="Issued"&&d.due&&d.due<today)late.push(d.name)})});
     if(late.length)add("bad","Deliverables",late.length+" "+me.team+" deliverable"+(late.length>1?"s are":" is")+" overdue","deliverables",late)}
-  return out.concat(window.RESX.alarms(sid))}
+  return out.concat(window.RFIX.alarms(sid),window.RESX.alarms(sid))}
 function alarmCount(list){return list.filter(function(x){return x.sev!=="info"}).length}
 var SEVL={bad:"Urgent",warn:"To do",info:"For information"};
 function alarmList(list){if(!list.length)return '<div class="empty">No alarms — everything is up to date.</div>';
@@ -1047,7 +1048,7 @@ function alarmList(list){if(!list.length)return '<div class="empty">No alarms �
 function finAlarms(c){return window.FINX.alerts(c).map(function(a){return {sev:a.sev,cat:"Finance",text:a.text,tab:a.tab,names:[]}})}
 function viewNotify(c){var sid=c.seatId,mine=finAlarms(c).concat(alarmsFor(sid)),h='<section class="sheet"><h2>My alarms<span class="sp"></span><span class="hint0">'+alarmCount(mine)+' to act on</span></h2>'+alarmList(mine)+'</section>';
   if(c.eff==="management"){var hs=heads().filter(function(s){return s.id!==sid}).map(function(s){var l=alarmsFor(s.id);return {s:s,l:l,bad:l.filter(function(x){return x.sev==="bad"}).length,warn:l.filter(function(x){return x.sev==="warn"}).length}}).sort(function(a,b){return b.bad-a.bad||b.warn-a.warn});
-    var cats=["KPIs","Timesheets","Daily performance","Performance","Leave","Projects","Deliverables","Resources"];
+    var cats=["KPIs","Timesheets","Daily performance","Performance","Leave","Projects","Deliverables","RFIs","Resources"];
     h+='<section class="sheet"><h2>All heads · alarms<span class="sp"></span><span class="hint0">'+hs.filter(function(x){return x.bad}).length+' of '+hs.length+' heads have urgent items</span></h2><div class="scroll"><table><thead><tr><th>Head</th>'+cats.map(function(t){return '<th>'+t+'</th>'}).join("")+'<th></th></tr></thead><tbody>'
       +hs.map(function(x){return '<tr class="'+(S.nhead===x.s.id?"sel":"")+'"><td><b>'+esc(x.s.name)+'</b><span class="t2">'+esc(x.s.title)+'</span></td>'+cats.map(function(t){var it=x.l.filter(function(y){return y.cat===t});if(!it.length)return '<td><span class="ok-dot" title="Nothing">✓</span></td>';var sev=it.some(function(y){return y.sev==="bad"})?"bad":it.some(function(y){return y.sev==="warn"})?"warn":"";return '<td><span class="chip '+sev+'" title="'+esc(it.map(function(y){return y.text}).join(" · "))+'">'+it.length+'</span></td>'}).join("")
         +'<td><button class="btn sm" data-nhead="'+esc(x.s.id)+'">'+(S.nhead===x.s.id?"Hide":"Details")+'</button></td></tr>'+(S.nhead===x.s.id?'<tr class="sel"><td colspan="'+(cats.length+2)+'">'+alarmList(x.l)+'</td></tr>':"")}).join("")+'</tbody></table></div><p class="pad hint0">Each head sees their own alarms in Notifications and on Home. Rules: KPIs entered by the 5th and signed off by the 8th; timesheets approved weekly; every working day (Sunday to Thursday) each person logs their hours; an off-track result needs an action plan by the 10th.</p></section>'}
@@ -1271,8 +1272,10 @@ document.addEventListener("input",function(ev){var t=ev.target;
   var k=t.dataset.k,d=S.draft[k]||(S.draft[k]={a:null,n:""});
   if(t.dataset.f==="a")d.a=t.value===""||isNaN(+t.value)?null:+t.value;else d.n=t.value;
   if(t.type==="range"){var o=t.parentNode.querySelector("output");if(o)o.textContent=t.value+" / 10";t.parentNode.classList.remove("unset")}S.dirty=true;if(S.tab==="fill")fillAutosave()});
+/* render waits while a field has the cursor; a search box filters as you type, so leave it, draw, and put the cursor back */
+function renderKeep(q){var e=document.activeElement,on=!!(e&&e.matches&&e.matches(q)),pos=on?e.selectionStart:0;if(on)e.blur();render();if(on){var n=$(q);if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(x){}}}}
 /* live search in the deliverables tracker: filters as you type and keeps the cursor in the box */
-var gdqT=null;document.addEventListener("input",function(ev){var t=ev.target;if(t.id!=="gd-q")return;clearTimeout(gdqT);gdqT=setTimeout(function(){var f=S.gdf||(S.gdf={});if((f.q||"")===t.value)return;f.q=t.value;var pos=t.selectionStart;render();var n=$("#gd-q");if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(e){}}},350)});
+var gdqT=null;document.addEventListener("input",function(ev){var t=ev.target;if(t.id!=="gd-q")return;clearTimeout(gdqT);gdqT=setTimeout(function(){var f=S.gdf||(S.gdf={});if((f.q||"")===t.value)return;f.q=t.value;renderKeep("#gd-q")},350)});
 document.addEventListener("change",function(ev){var t=ev.target;
   if(t.id==="viewas"){S.viewAs=t.value||null;S.sel=null;S.dirty=false;S.assign=null;render();return}
   if(t.dataset&&(t.dataset.k||t.dataset.tp)){S.pending=true;if(t.type==="range"){render();return}}
@@ -1304,7 +1307,7 @@ function boot(){
 }
 window.TRrender=render;window.TRstate=S;
 window.TRapp={budgetTotal:budgetTotal,editing:function(){/* a button waiting for its second, confirming click also holds a refresh, for up to a minute */
-  S.armed=$('#view [data-sure="1"]')?(S.armed||0)+1:0;return S.typing||!!S.pedit||(S.armed>0&&S.armed<4)},projName:pname,uidOfSeat:uidOfSeat,alarmsFor:alarmsFor,alarmCount:alarmCount,reportsOf:reportsOf,lineMgr:lineMgr,projAlerts:projAlerts,alertText:alertText,readAlerts:readAlerts,markAlerts:markAlerts,needsJust:needsJust,esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,plannedOn:plannedOn,needHours:needHours,ypDepts:ypDepts,finishOf:finishOf,workdays:workdays,isWorkday:isWorkday,shortName:shortName,statusOf:statusOf,isBad:isBad,MON:MON};
+  S.armed=$('#view [data-sure="1"]')?(S.armed||0)+1:0;return S.typing||!!S.pedit||(S.armed>0&&S.armed<4)},projName:pname,uidOfSeat:uidOfSeat,alarmsFor:alarmsFor,alarmCount:alarmCount,reportsOf:reportsOf,lineMgr:lineMgr,projAlerts:projAlerts,alertText:alertText,readAlerts:readAlerts,markAlerts:markAlerts,needsJust:needsJust,esc:esc,ctx:ctx,seats:seats,descendants:descendants,write:write,toast:toast,score:score,entryOf:entryOf,used:used,tStatus:tStatus,tWeek:tWeek,otList:otList,otApp:otApp,iso:iso,wkStart:wkStart,wkShift:wkShift,plabel:plabel,shift:shift,cfg:cfg,projects:projects,meter:meter,hrs:hrs,inScope:inScope,cat:cat,teamNames:teamNames,kpisOf:kpisOf,penalties:penalties,newId:newId,onProject:onProject,plannedOn:plannedOn,needHours:needHours,ypDepts:ypDepts,finishOf:finishOf,workdays:workdays,isWorkday:isWorkday,shortName:shortName,statusOf:statusOf,isBad:isBad,MON:MON,xDate:xDate,xDept:xDept,renderKeep:renderKeep};
 /* the screens live in the files loaded after this one: start only when all of them are in, however slow the connection */
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot);else boot();
 })();

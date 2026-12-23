@@ -113,6 +113,27 @@ class WeeklyReport(Base):
     tried: Mapped[str] = mapped_column(String(10), default="")
 
 
+class StoredFile(Base):
+    """A file attached to an RFI. Its content is in FilePart, in pieces small enough for one request."""
+    __tablename__ = "files"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    project: Mapped[str] = mapped_column(String(80), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    size: Mapped[int] = mapped_column(Integer)
+    parts: Mapped[int] = mapped_column(Integer)
+    ready: Mapped[bool] = mapped_column(Boolean, default=False)  # every part has arrived
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    at: Mapped[datetime.datetime] = mapped_column(DateTime, default=now)
+    lost: Mapped[str] = mapped_column(String(10), default="")  # the day no RFI was found to use it any more
+
+
+class FilePart(Base):
+    __tablename__ = "file_parts"
+    file_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    n: Mapped[int] = mapped_column(Integer, primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+
+
 def init():
     try:
         Base.metadata.create_all(engine)

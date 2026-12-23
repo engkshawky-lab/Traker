@@ -15,6 +15,8 @@ role-based access enforced on the server.
   department's members on the project. A logged **BIM issue** takes points off everyone on the project, the
   project manager and the COO. First-time-right and on-time figures from deliverables are shown on the
   matching KPI rows.
+- **RFIs.** A register per project and one for all projects: sent and received, automatic numbers, answer dates,
+  answers, overdue alarms, files up and down, and an Excel log in and out.
 - **Timesheets.** Daily entries per project (task category, task, sheet name, start and end time, hours),
   submitted weekly and approved by the team leader. An approved week is locked.
 - **Overtime requests.** Requested per project with a justification; the team leader approves a number of
@@ -55,6 +57,7 @@ DB_PASSWORD=... ADMIN_EMAIL=you@example.com ADMIN_PASSWORD=... docker compose up
 | `TR_ADMIN_EMAIL`, `TR_ADMIN_PASSWORD` | First administrator, created only when there are no users yet. |
 | `TR_SECRET_KEY` | Session signing key. If not set, a random key is generated and saved in the data folder. |
 | `TR_DATA_DIR` | Folder for the local database and the generated key. |
+| `TR_FILES_LIMIT_MB` | Room for all files attached to RFIs together, 300 by default. They are kept in the database, so stay well below its size. |
 
 Tests: `cd backend && python -m pytest` (covers sign-in, simultaneous edits, project visibility, change log, backup, permissions by role, timesheet and leave locking,
 pay encryption rules, finance privacy, tickets, delegation, objectives and user management).
@@ -94,6 +97,20 @@ way on a hosted deployment.
 same ids and never touches results, timesheets or projects. Accounts can be listed under `users` in the file
 or created in the Users tab.
 
+## RFIs and their files
+
+Everyone who can open a project reads its RFIs and downloads their files. An engineer adds RFIs, changes their own until
+they are closed, and records the answer to those they are named responsible for. A team leader changes any RFI on the
+projects they can open. Only Admin, Executive Management, Project Manager and Document Control delete other people's.
+
+- An RFI saved without a number gets the next one from the server (`T1-RFI-004`). Numbers are not used twice.
+- Files are sent in parts of 2.5 MB and kept in the `files` and `file_parts` tables: up to 25 MB each, by type
+  (PDF, drawings, models, Office files, pictures, ZIP). They are only ever downloaded, never shown as a page.
+- For larger files, paste a SharePoint link in the RFI.
+- **Files are not part of the daily copies or the downloaded backup.** Back up the database itself to keep them.
+- A file stays 30 days after the last RFI that used it is deleted, so undoing the delete brings it back. The daily
+  scheduled run (`api/weekly.py`) removes older ones and uploads that were never finished.
+
 ## Payroll privacy
 
 Salaries and hourly rates are encrypted in the browser with a **payroll passphrase** before they are saved. The
@@ -129,6 +146,7 @@ never reach the server unencrypted. Download the template there to get one row p
 | Log own time, request overtime | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Fill KPIs and approve hours for own reporting line | | ✓ | ✓ | | all | | | all |
 | Create and edit projects, deliverables, codes | | | ✓ | ✓ | ✓ | | | ✓ |
+| RFIs: raise, attach and download files | own to edit | any on own projects | any | any | any | read | read | any |
 | Objectives and deduction rules | own progress | own progress | own progress | | ✓ | | | ✓ |
 | See projects, tasks and the year plan | own | department's | all | all | all | all | all | all |
 | Change log | | | | | view | | | view, undo, backup |

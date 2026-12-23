@@ -543,3 +543,102 @@ def test_weekly_report_is_sent_once(monkeypatch):
     assert past[0]["week"] == "2027-05-09" and past[0]["state"] == "sent" and gm.get("/api/overview/2027-05-09").json()["day"] == "2027-05-11"
     assert gm.post("/api/overview/test", headers=H).json() == {"emailed": "gm@demo.example"}
     gm.delete("/api/doc/config/report", headers=H)
+
+
+def rfi(rid, by="", **kw):
+    return {"id": rid, "no": "", "dir": "out", "subject": "Beam clash", "question": "Which level?", "dept": "Architecture", "status": "Open",
+            "date": "2027-01-04", "due": "2027-01-11", "by": by, "files": [], **kw}
+
+
+def test_rfis_by_role_and_numbering():
+    gm, lead, eng, other, hr = (client(e + "@demo.example") for e in ("gm", "leader", "engineer1", "engineer2", "hr"))
+    base = {"name": "RFI tower", "code": "T 9", "depts": ["Architecture"], "pm": "gm", "status": "active", "deliverables": []}
+    assert put(gm, "projects", "rf1", {**base, "members": ["arc-01"]}).status_code == 200
+    assert put(gm, "projects", "rf2", {**base, "code": "", "depts": ["Structural"], "members": []}).status_code == 200
+    read = lambda c, p="rf1": c.get("/api/state").json()["data"]["rfis"].get(p)
+    # an engineer on the project raises one; the server gives it a number
+    assert put(eng, "rfis", "rf1", {"items": [rfi("a", "arc-01")]}).status_code == 200
+    a = read(eng)["items"][0]
+    assert a["no"] == "T9-RFI-001"
+    # not in somebody else's name, not on a project they cannot open, not on one that does not exist
+    assert put(eng, "rfis", "rf1", {"items": [a, rfi("b", "arc-lead")]}).status_code == 403
+    assert put(eng, "rfis", "rf2", {"items": [rfi("a", "arc-01")]}).status_code == 403
+    assert put(gm, "rfis", "nothere", {"items": [rfi("a", "gm")]}).status_code == 403
+    assert read(client("str-leader@demo.example")) is None and read(hr)["items"] and put(hr, "rfis", "rf1", {"items": []}).status_code == 403
+    # the leader adds one with its own number and one without
+    b, d = rfi("b", "arc-lead", no="CON-77", dir="in", resp="arc-01"), rfi("d", "arc-lead")
+    assert put(lead, "rfis", "rf1", {"items": [a, b, d]}).status_code == 200
+    doc = read(lead)
+    assert [r["no"] for r in doc["items"]] == ["T9-RFI-001", "CON-77", "T9-RFI-002"]
+    a, b, d = doc["items"]
+    # the engineer: may not change or remove the leader's, may answer the one they are responsible for, but not reword or close it
+    assert put(eng, "rfis", "rf1", {"items": [a, b, {**d, "status": "Closed"}]}).status_code == 403
+    assert put(eng, "rfis", "rf1", {"items": [a, b]}).status_code == 403
+    assert put(eng, "rfis", "rf1", {"items": [a, {**b, "question": "other"}, d]}).status_code == 403
+    assert put(eng, "rfis", "rf1", {"items": [a, {**b, "answer": "L3", "status": "Closed"}, d]}).status_code == 403
+    assert put(eng, "rfis", "rf1", {"items": [a, {**b, "answer": "L3", "answerDate": "2027-01-06", "status": "Answered"}, d]}).status_code == 200
+    # nor one of their own once it is closed; the leader may not delete it either
+    b = read(lead)["items"][1]
+    a2 = {**a, "status": "Closed"}
+    assert put(lead, "rfis", "rf1", {"items": [a2, b, d]}).status_code == 200
+    assert put(eng, "rfis", "rf1", {"items": [{**a2, "status": "Open"}, b, d]}).status_code == 403
+    assert put(lead, "rfis", "rf1", {"items": [b, d]}).status_code == 403
+    # a number is not used again after its RFI is deleted
+    assert put(lead, "rfis", "rf1", {"items": [a2, b]}).status_code == 200
+    assert put(gm, "rfis", "rf1", {"items": [a2, b, rfi("e", "gm")]}).status_code == 200
+    assert read(gm)["items"][2]["no"] == "T9-RFI-003"
+    # bad content
+    for bad in ({"link": "javascript:alert(1)"}, {"due": "soon"}, {"status": "Done"}, {"subject": " "}, {"files": [{"id": "../x", "name": "a", "size": 1, "kind": "question"}]}, {"answer": 5}):
+        assert put(gm, "rfis", "rf1", {"items": [a2, b, rfi("f", "gm", **bad)]}).status_code == 403, bad
+    # late ones reach the company overview
+    from app import report
+    import datetime
+    with db.Session() as s:
+        todo = report.build(db.load_all(s)[0], datetime.date(2027, 1, 20))["todo"]
+    assert any(t["tab"] == "rfis" and t["text"] == "1 RFI past the answer date: T 9 (1)" and t["sev"] == "bad" for t in todo), todo
+
+
+def test_rfi_files(monkeypatch):
+    import datetime
+    from app import main, rfis
+    gm, eng, other, hr = (client(e + "@demo.example") for e in ("gm", "engineer1", "engineer2", "hr"))
+    monkeypatch.setattr(rfis, "PART", 1000)
+    data = bytes(range(256)) * 9 + b"end"  # 2,307 bytes: three parts
+    new = lambda c, **kw: c.post("/api/files", json={"project": "rf1", "name": "T9 plan.PDF", "size": len(data), **kw}, headers=H)
+    f = new(eng).json()
+    assert f["parts"] == 3 and f["part"] == 1000
+    send = lambda c, n, raw: c.put(f"/api/files/{f['id']}/{n}", content=raw, headers=H)
+    assert gm.get(f"/api/files/{f['id']}").status_code == 404  # not whole yet
+    assert send(other, 0, data[:1000]).status_code == 404 and send(eng, 0, data[:999]).status_code == 400 and send(eng, 3, b"").status_code == 400
+    assert send(eng, 0, data[:1500]).status_code == 413
+    assert eng.put(f"/api/files/{f['id']}/0", content=data[:1000]).status_code == 400  # header missing
+    assert [send(eng, n, data[n * 1000:n * 1000 + 1000]).json()["ready"] for n in (0, 2, 2, 1)] == [False, False, False, True]
+    assert send(eng, 1, b"x" * 1000).json()["ready"] and b"".join(gm.get(f"/api/files/{f['id']}/{n}").content for n in range(3)) == data
+    r = gm.get(f"/api/files/{f['id']}/0")
+    assert r.headers["content-type"] == "application/octet-stream" and r.headers["content-disposition"] == "attachment"
+    assert gm.get(f"/api/files/{f['id']}").json()["name"] == "T9 plan.PDF"
+    # people who cannot open the project cannot fetch the file; HR reads, but adds nothing
+    for c in (other, TestClient(app)):
+        assert c.get(f"/api/files/{f['id']}").status_code in (401, 404) and c.get(f"/api/files/{f['id']}/0").status_code in (401, 404)
+    assert hr.get(f"/api/files/{f['id']}/0").status_code == 200 and new(hr).status_code == 403
+    assert new(other).status_code == 404 and new(eng, project="rf2").status_code == 404
+    for bad, code in (({"name": "x.html"}, 400), ({"name": "x.exe"}, 400), ({"name": "noext"}, 400), ({"size": 0}, 400), ({"size": 26_000_000}, 413), ({"size": "9"}, 400)):
+        assert new(eng, **bad).status_code == code, bad
+    assert "/" not in new(eng, name="..\\../a/b.pdf").json()["name"]
+    # the space for all files together
+    monkeypatch.setenv("TR_FILES_LIMIT_MB", "0")
+    assert new(eng).status_code == 507
+    monkeypatch.delenv("TR_FILES_LIMIT_MB")
+    # tidying: attached files stay; others go after 30 days, unfinished uploads after a day
+    doc = gm.get("/api/state").json()["data"]["rfis"]["rf1"]
+    doc["items"][0]["files"] = [{"id": f["id"], "name": f["name"], "size": len(data), "kind": "question", "by": "arc-01", "at": "2027-01-04"}]
+    assert put(gm, "rfis", "rf1", doc).status_code == 200
+    day = datetime.date(2027, 6, 1)
+    later = lambda n: day + datetime.timedelta(days=n)
+    assert main.sweep_files(day) == 0 and main.sweep_files(later(1)) == 1 and main.sweep_files(later(90)) == 0
+    doc["items"][0]["files"] = []
+    assert put(gm, "rfis", "rf1", doc).status_code == 200
+    assert main.sweep_files(later(100)) == 0 and main.sweep_files(later(129)) == 0 and gm.get(f"/api/files/{f['id']}").status_code == 200
+    assert main.sweep_files(later(130)) == 1 and gm.get(f"/api/files/{f['id']}").status_code == 404
+    with db.Session() as s:
+        assert s.query(db.FilePart).count() == 0

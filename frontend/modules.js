@@ -80,6 +80,7 @@
     ["deleg", "Approval delegation", "Team", function (c) { return !!c.mine && is("team_leader", "pm", "executive"); }],
     ["projects", "Projects", "Projects"],
     ["deliverables", "Deliverables tracker", "Projects"],
+    ["rfis", "RFIs", "Projects", function (c) { return !!c.seat || c.eff === "management"; }],
     ["yearplan", "Year plan", "Projects"],
     ["tasks", "Tasks", "Projects", function (c) { return !!c.seat || c.eff === "management"; }],
     ["taskprog", "Task progress", "Projects", function (c) { return c.eff === "leader" || c.eff === "management" || is("doc_control"); }],
@@ -312,16 +313,16 @@
   actions["logins-refresh"] = function () { UI.logins = null; };
 
   /* ---------- change log and backup ---------- */
-  var CL = { projects: "Projects and deliverables", projlog: "Hour justifications", alloc: "Resource plan", tasks: "Tasks", entries: "KPI results", time: "Timesheets", approvals: "Hour approvals", objectives: "Objectives", okpis: "Objective KPIs", cards: "Job cards", roster: "Seats", employees: "Employees", attendance: "Attendance", leave: "Leave requests", leaveapp: "Leave decisions", appraisals: "Appraisals", delegations: "Delegations", finance: "Budgets and invoices", pay: "Pay (encrypted)", tickets: "Tickets", config: "Settings and rules", users: "Accounts", backup: "Backups" };
+  var CL = { projects: "Projects and deliverables", projlog: "Hour justifications", rfis: "RFIs", alloc: "Resource plan", tasks: "Tasks", entries: "KPI results", time: "Timesheets", approvals: "Hour approvals", objectives: "Objectives", okpis: "Objective KPIs", cards: "Job cards", roster: "Seats", employees: "Employees", attendance: "Attendance", leave: "Leave requests", leaveapp: "Leave decisions", appraisals: "Appraisals", delegations: "Delegations", finance: "Budgets and invoices", pay: "Pay (encrypted)", tickets: "Tickets", config: "Settings and rules", users: "Accounts", backup: "Backups" };
   var CLA = { created: "good", deleted: "bad", restored: "acc" };
   function clLoad(more) {
     var f = UI.cl, q = "?coll=" + encodeURIComponent(f.coll) + "&who=" + encodeURIComponent(f.who) + "&q=" + encodeURIComponent(f.q) + (more && f.rows.length ? "&before=" + f.rows[f.rows.length - 1].id : "");
     var n = f.n = (f.n || 0) + 1;
-    window.TR.api("GET", "/api/history" + q).then(function (r) { if (n !== f.n) return; f.rows = more ? f.rows.concat(r.rows) : r.rows; f.more = r.more; f.people = r.people; f.err = ""; window.TRrender(); }, function (e) { f.rows = f.rows || []; f.err = e.message; window.TRrender(); });
+    window.TR.api("GET", "/api/history" + q).then(function (r) { if (n !== f.n) return; f.rows = more ? f.rows.concat(r.rows) : r.rows; f.more = r.more; f.people = r.people; f.err = ""; A.renderKeep('[data-cl="q"]'); }, function (e) { f.rows = f.rows || []; f.err = e.message; A.renderKeep('[data-cl="q"]'); });
     if (is("admin") && !more) window.TR.api("GET", "/api/backups").then(function (r) { f.days = r.days; window.TRrender(); }, function () { });
   }
   function clWhat(r) {
-    var s = S.roster[r.doc], n = r.label || (s && s.name) || (["projlog", "tasks", "finance"].indexOf(r.coll) >= 0 ? A.projName(r.doc) : "");
+    var s = S.roster[r.doc], n = r.label || (s && s.name) || (["projlog", "tasks", "finance", "rfis"].indexOf(r.coll) >= 0 ? A.projName(r.doc) : "");
     return '<b>' + esc(n || r.doc) + '</b><span class="t2">' + esc(CL[r.coll] || r.coll) + '</span>';
   }
   function when(at) { var d = new Date(at); return A.iso(d) + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }

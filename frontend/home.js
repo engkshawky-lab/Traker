@@ -16,6 +16,7 @@
     star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
     ticket: '<path d="M3 8a2 2 0 0 0 2-2h14a2 2 0 0 0 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 0-2 2H5a2 2 0 0 0-2-2v-2a2 2 0 0 0 0-4z"/>',
     people: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.6c2.6.2 4.6 2 5.4 5"/>',
+    question: '<path d="M4 5h16v11H11l-4 4v-4H4z"/><path d="M10 9a2 2 0 1 1 2.6 1.9c-.4.2-.6.5-.6.9"/><path d="M12 13.6v.1"/>',
     folder: '<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>',
     list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1"/><circle cx="4.5" cy="12" r="1"/><circle cx="4.5" cy="18" r="1"/>',
     flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
@@ -28,12 +29,12 @@
   };
   function icon(name, size) { return '<svg class="ic" width="' + (size || 18) + '" height="' + (size || 18) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (P[name] || P.list) + '</svg>'; }
   var NAVICON = { home: "home", my: "target", hours: "clock", month: "calendar", requests: "sun", attendance: "check", perf: "star", tickets: "ticket", directory: "people",
-    team: "people", fill: "target", notify: "bell", teamreq: "sun", appraise: "star", deleg: "swap", projects: "folder", deliverables: "check", yearplan: "calendar", tasks: "list", taskprog: "chart", objectives: "flag", company: "chart", exec: "chart",
+    team: "people", fill: "target", notify: "bell", teamreq: "sun", appraise: "star", deleg: "swap", projects: "folder", deliverables: "check", rfis: "question", yearplan: "calendar", tasks: "list", taskprog: "chart", objectives: "flag", company: "chart", exec: "chart",
     depts: "chart", resources: "people", resplan: "people", ceo: "star", capacity: "chart", myload: "clock", budgets: "money", contracts: "folder", invoices: "money", expenses: "money", changelog: "clock", cash: "money", rates: "money", employees: "people", attadmin: "check", payroll: "lock",
     otan: "clock", access: "lock", org: "gear", templates: "book", apptpl: "book", roleperm: "lock", logins: "lock" };
 
   /* ---------- a simpler menu: everyday items first, the rest under "More" ---------- */
-  var EVERYDAY = { home: 1, notify: 1, my: 1, hours: 1, team: 1, fill: 1, projects: 1, deliverables: 1, yearplan: 1, requests: 1, objectives: 1, company: 1, exec: 1, ceo: 1, resplan: 1, myload: 1, employees: 1, access: 1 };
+  var EVERYDAY = { home: 1, notify: 1, my: 1, hours: 1, team: 1, fill: 1, projects: 1, deliverables: 1, rfis: 1, yearplan: 1, requests: 1, objectives: 1, company: 1, exec: 1, ceo: 1, resplan: 1, myload: 1, employees: 1, access: 1 };
   var RENAME = { my: "My KPIs", hours: "My timesheet", team: "My team", requests: "Leave", company: "Company KPIs", exec: "Dashboard", access: "Users", teamreq: "Leave approvals" };
   var baseNav = window.MOD.nav, baseView = window.MOD.view, baseHas = window.MOD.has;
   function moreOpen() { try { return localStorage.getItem("tr-more") === "1"; } catch (e) { return false; } }
@@ -134,7 +135,10 @@
       });
       if (!c.preview) setTimeout(function () { A.markAlerts(al.map(function (a) { return a.id; })); }, 4000);
     }
-    if (c.seatId && A.alarmsFor) { var al = A.alarmsFor(c.seatId), urg = al.filter(function (x) { return x.sev === "bad"; }).length; if (urg) out.unshift(["bell", urg + " urgent alarm" + (urg > 1 ? "s" : "") + " for your team: " + al.filter(function (x) { return x.sev === "bad"; }).map(function (x) { return x.cat; }).join(", ") + ".", "notify", "bad"]); }
+    /* people without a team have no Notifications page, so their RFIs are listed here */
+    var heads = c.eff === "management" || (c.seatId && A.reportsOf(c.seatId).some(function (s) { return !s.vacant; }));
+    if (c.seatId && !heads) window.RFIX.alarms(c.seatId).forEach(function (x) { out.push(["question", x.text + " (" + x.names.slice(0, 4).join(", ") + (x.names.length > 4 ? "…" : "") + ").", "rfis", x.sev === "info" ? "" : x.sev]); });
+    if (c.seatId && A.alarmsFor) { var al = A.alarmsFor(c.seatId).filter(function (x) { return heads || x.cat !== "RFIs"; }), urg = al.filter(function (x) { return x.sev === "bad"; }).length; if (urg) out.unshift(["bell", urg + " urgent alarm" + (urg > 1 ? "s" : "") + " for your team: " + al.filter(function (x) { return x.sev === "bad"; }).map(function (x) { return x.cat; }).join(", ") + ".", "notify", "bad"]); }
     window.FINX.alerts(c).forEach(function (a) { out.push(["money", a.text, a.tab, a.sev]); });
     var tickets = Object.keys(S.tickets).filter(function (k) { var x = S.tickets[k]; return x.status === "Open" && x.by !== S.me.uid; }).length;
     if (tickets && (X.is("admin", "hr", "executive") || c.eff === "leader")) out.push(["ticket", tickets + " open ticket" + (tickets > 1 ? "s" : "") + " to look at.", "tickets", ""]);
