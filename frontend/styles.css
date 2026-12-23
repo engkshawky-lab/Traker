@@ -402,4 +402,4 @@ table.ragt td{vertical-align:top}table.ragt td:first-child{min-width:150px}table
 .rfi-files{list-style:none;margin:6px 0 8px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--surface);max-width:760px}.rfi-files li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 12px;border-top:1px solid var(--line)}.rfi-files li:first-child{border-top:0}.rfi-files li>span:first-child{min-width:0;overflow-wrap:anywhere}.rfi-files .t2{display:block}.rfi-fb{display:flex;gap:6px;flex:none;flex-wrap:wrap;justify-content:flex-end}
 .rfi-up{position:relative;overflow:hidden;cursor:pointer;display:inline-block}.rfi-up input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0;width:100%;height:100%}.rfi-up:focus-within{outline:2px solid var(--accent);outline-offset:2px}
 .rfi-pick{padding:4px 0}.rfi-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-table.rfi td.rfi-s{min-width:200px}table.rfi .lnk{text-align:left}
+table.rfi td.rfi-s{min-width:170px}table.rfi .lnk{text-align:left}table.rfi .mono{white-space:nowrap}
