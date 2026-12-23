@@ -102,6 +102,17 @@ class DailyCopy(Base):
     data: Mapped[bytes] = mapped_column(LargeBinary)
 
 
+class WeeklyReport(Base):
+    """One company report per week (its Sunday): the figures as they were, and whether the email went out."""
+    __tablename__ = "weekly_reports"
+    week: Mapped[str] = mapped_column(String(10), primary_key=True)
+    at: Mapped[datetime.datetime] = mapped_column(DateTime, default=now)
+    data: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(12), default="new")  # new, sending, sent, failed
+    note: Mapped[str] = mapped_column(Text, default="")
+    tried: Mapped[str] = mapped_column(String(10), default="")
+
+
 def init():
     try:
         Base.metadata.create_all(engine)

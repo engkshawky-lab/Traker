@@ -47,6 +47,7 @@ CONFIG_WRITE = {
     "tasks": {"admin", "executive", "pm"},
     "appraisal": {"admin", "executive", "hr"},
     "roles": {"admin"},
+    "report": {"admin", "executive"},
     "holidays": {"admin", "executive", "hr", "pm"},
 }
 PLANNERS = {"admin", "executive", "pm"}  # may plan anyone's time; team leaders plan the people under them
@@ -134,7 +135,7 @@ def can_read(user, coll, doc_id, ctx, data=None):
     if coll in BY_PROJECT:
         return sees_project(user, doc_id, ctx)
     if coll == "config":
-        return doc_id != "finance" or user.role in FINANCE_READ
+        return user.role in {"finance": FINANCE_READ, "report": {"admin", "executive"}}.get(doc_id, ROLES)
     if coll == "pay":
         # ciphertext only, and only for the roles that hold the payroll passphrase; not Admin, not the person
         return user.role in PAY_ROLES

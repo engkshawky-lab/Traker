@@ -386,3 +386,10 @@ table.rplan.cap td.rc{white-space:nowrap}table.rplan.cap td:last-child:not(.rc){
 .lnk{all:unset;cursor:pointer}.lnk:hover b{text-decoration:underline}
 table.rplan th:first-child,table.rplan td:first-child{padding-left:16px}table.rplan .rdept .t2{display:inline;margin-left:8px}.filters>b.mono{align-self:center}
 table.rplan tr.sel td.rc.part{background:var(--accent-soft)}
+
+/* CEO overview */
+table.ragt td{vertical-align:top}table.ragt td:first-child{min-width:150px}table.ragt td.rag{min-width:150px;border-left:1px solid var(--line)}table.ragt td .t2{display:block}.t2.in{display:inline!important}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:18px;align-items:start}.two>.sheet{margin:0}
+.rules summary{cursor:pointer;font-weight:600}.rules ul{margin:8px 0 0;padding-left:18px;display:grid;gap:6px;font-size:13px}
+.two{margin-top:18px}.big .t2{display:block;font-size:13px;font-weight:500;line-height:1.4}.big .hint0{font-weight:500}
+@media (max-width:600px){ul.alarms .chip,ul.alarms .btn{justify-self:start}}

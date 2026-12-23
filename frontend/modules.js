@@ -63,6 +63,7 @@
 
   /* ---------- navigation ---------- */
   var NAV = [
+    ["ceo", "CEO overview", "Executive", function () { return is("admin", "executive"); }],
     ["my", "My KPIs", "Home"], ["hours", "Timesheets", "Home"],
     ["month", "Monthly timesheet", "Home", function (c) { return !!c.seat; }],
     ["requests", "My leave requests", "Home", function (c) { return !!c.seat; }],

@@ -473,3 +473,73 @@ def test_planners_see_when_people_are_away_but_not_why():
     assert "private matter" not in r.text and "arc-01" not in r.json()["data"]["leave"]
     assert eng.get("/api/state").json()["away"] == {}
     assert put(pm, "config", "holidays", {"list": []}).status_code == 200 and put(lead, "config", "holidays", {"list": []}).status_code == 403
+
+
+def test_overview_colours_and_access():
+    import datetime
+    from app import report
+    today = datetime.date(2027, 3, 14)  # a Sunday
+    P = {"name": "Tower", "code": "T", "status": "active", "start": "2027-01-01", "end": "2027-12-31", "hours": 100, "pm": "gm"}
+    docs = {"roster": {"a": {"name": "Ann", "card": "x"}}, "projects": {
+        "red": {**P, "deliverables": [{"name": "D1", "due": "2027-02-01", "status": "Planned"}], "vos": [{"id": "v", "hours": 5}]},
+        "ok": {**P, "deliverables": [{"name": "D1", "due": "2027-03-10", "status": "Issued", "issued": "2027-03-09", "code": "A", "codeDate": "2027-03-11"}, {"name": "D2", "due": "2027-04-01", "status": "Planned"}]},
+        "empty": {"name": "New", "status": "active"}, "old": {**P, "status": "closed", "end": "2026-01-01"}},
+        "approvals": {"a": {"weeks": {"w": {"status": "approved", "totals": {"ok": {"n": 40}, "red": {"n": 90}}}}, "ot": {"o": {"status": "approved", "p": "red", "h": 10}}}},
+        "finance": {"ok": {"contract": {"value": 1000}, "invoices": [{"id": "1", "amount": 100, "vat": 14, "wht": 3, "ret": 5, "date": "2027-01-01", "due": "2027-03-01", "payments": [{"date": "2027-03-08", "amount": 6}]}]}},
+        "time": {"a": {"weeks": {"2027-03-07": {"status": "draft", "entries": [{"date": "2027-03-08", "h": 8, "p": "ok"}]}}}},
+        "alloc": {"a": {"rows": [{"p": "ok", "from": "2027-03-14", "to": "2027-04-14", "pct": 60}, {"p": "red", "from": "2027-03-20", "to": "2027-04-14", "pct": 60}, {"p": "old", "from": "2027-03-14", "to": "2027-04-14", "pct": 90}]}}}
+    r = report.build(docs, today)
+    p = {x["id"]: x for x in r["projects"]}
+    assert "old" not in p and p["empty"]["overall"] == "" and r["projects"][0]["id"] == "red"
+    assert [p["red"][k]["s"] for k in report.AREAS] == ["bad", "bad", "", ""]  # 90 h + 10 h overtime counted twice = 110%
+    assert [p["ok"][k]["s"] for k in report.AREAS] == ["good", "good", "warn", "good"]
+    assert "EGP 100," in p["ok"]["money"]["t"] and r["week"]["overdue"] == 100 and r["week"]["received"] == 6 and r["week"]["billed"] == 0
+    assert (r["week"]["hours"], r["week"]["loggers"], r["week"]["sent"]) == (8, 1, 1)
+    texts = " | ".join(t["text"] for t in r["todo"])
+    assert "1 variation order" in texts and "1 person planned over 100%" in texts and "February are final for 0 of 1" in texts
+    docs["projects"]["red"]["deliverables"][0]["status"] = "Issued"
+    docs["projects"]["red"]["name"] = "<b>x</b>"
+    r2 = report.build(docs, today + datetime.timedelta(days=7), r)
+    assert [(c["id"], c["area"], c["from"], c["to"]) for c in r2["changed"]] == [("red", "time", "bad", "good")]
+    assert "<b>x</b>" not in report.as_html(r2, "https://x.example") and "red to green" in report.as_text(r2)
+    assert report.build({}, today)["projects"] == [] and report.as_html(report.build({}, today))
+    for email, code in (("gm@demo.example", 200), ("leader@demo.example", 403), ("engineer1@demo.example", 403), ("hr@demo.example", 403)):
+        assert client(email).get("/api/overview").status_code == code
+
+
+def test_weekly_report_is_sent_once(monkeypatch):
+    import datetime
+    from app import main
+    out = []
+    fail = {"on": True}
+
+    def mail(to, subject, text, html=""):
+        if fail["on"]:
+            raise OSError("down")
+        out.append((to, subject, html))
+    monkeypatch.setattr(main, "send_mail", mail)
+    gm, lead = client("gm@demo.example"), client("leader@demo.example")
+    sun = datetime.date(2027, 5, 2)
+    assert main.run_weekly(sun) == "kept" and main.run_weekly(sun) == "kept"
+    people = gm.get("/api/overview").json()["people"]
+    me = next(p["id"] for p in people if p["email"] == "gm@demo.example")
+    assert all(p["email"] != "leader@demo.example" for p in people)
+    assert put(lead, "config", "report", {"on": True}).status_code == 403
+    with db.Session() as s:
+        leader = s.query(db.User).filter_by(email="leader@demo.example").one().id
+    assert put(gm, "config", "report", {"on": True, "day": 2, "to": [me, leader], "url": "https://kpi.example"}).status_code == 200
+    assert "report" not in lead.get("/api/state").json()["data"]["config"]
+    assert main.run_weekly(datetime.date(2027, 5, 10)) == "not due"  # Monday, set to Tuesday
+    assert "not set up" in main.run_weekly(datetime.date(2027, 5, 11))
+    monkeypatch.setattr(main, "mail_ready", lambda: True)
+    tue = datetime.date(2027, 5, 11)
+    assert main.run_weekly(tue) == "failed" and main.run_weekly(tue) == "already handled"
+    fail["on"] = False
+    assert main.run_weekly(tue + datetime.timedelta(days=1)) == "sent"
+    assert main.run_weekly(tue + datetime.timedelta(days=2)) == "already handled"
+    # a team leader's account is ignored even if its number is in the list
+    assert [x[0] for x in out] == ["gm@demo.example"] and "https://kpi.example/#ceo" in out[0][2]
+    past = gm.get("/api/overview").json()["past"]
+    assert past[0]["week"] == "2027-05-09" and past[0]["state"] == "sent" and gm.get("/api/overview/2027-05-09").json()["day"] == "2027-05-11"
+    assert gm.post("/api/overview/test", headers=H).json() == {"emailed": "gm@demo.example"}
+    gm.delete("/api/doc/config/report", headers=H)

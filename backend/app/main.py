@@ -1,4 +1,5 @@
 """Traker: KPIs, projects, timesheets and objectives with role-based access."""
+import datetime
 import json
 import os
 import re
@@ -13,7 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import IntegrityError
 
-from . import db, history, perms
+from . import db, history, perms, report
 from .db import Doc, Session, User
 
 COOKIE = "tr_session"
@@ -180,12 +181,12 @@ def mail_ready():
     return bool(os.environ.get("RESEND_API_KEY") or os.environ.get("SMTP_HOST")) and bool(os.environ.get("MAIL_FROM"))
 
 
-def send_mail(to, subject, text):
+def send_mail(to, subject, text, html=""):
     sender = os.environ.get("MAIL_FROM", "")
     if os.environ.get("RESEND_API_KEY"):
         import urllib.request
         req = urllib.request.Request("https://api.resend.com/emails", method="POST",
-                                     data=json.dumps({"from": sender, "to": [to], "subject": subject, "text": text}).encode(),
+                                     data=json.dumps({"from": sender, "to": [to], "subject": subject, "text": text, **({"html": html} if html else {})}).encode(),
                                      headers={"Authorization": "Bearer " + os.environ["RESEND_API_KEY"], "Content-Type": "application/json"})
         urllib.request.urlopen(req, timeout=15).read()
         return
@@ -194,6 +195,8 @@ def send_mail(to, subject, text):
     m = EmailMessage()
     m["From"], m["To"], m["Subject"] = sender, to, subject
     m.set_content(text)
+    if html:
+        m.add_alternative(html, subtype="html")
     port = int(os.environ.get("SMTP_PORT") or 587)
     cls = smtplib.SMTP_SSL if port == 465 else smtplib.SMTP
     with cls(os.environ["SMTP_HOST"], port, timeout=15) as srv:
@@ -625,6 +628,111 @@ def download_backup(day: str, u: User = Depends(admin_only)):
         db.log(s, "backup", day, "downloaded", u, "Backup file downloaded")
         s.commit()
     return out
+
+
+# ---------- company overview and weekly report ----------
+def executives_only(u: User = Depends(current_user)) -> User:
+    if u.role not in ("admin", "executive") or u.must_change:
+        raise HTTPException(403, "Only executives can open this")
+    return u
+
+
+def cairo_today():
+    # Egypt is UTC+2, or +3 in summer; the day is the same at the time the report runs
+    return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=2)).date()
+
+
+def sunday_of(d):
+    return d - datetime.timedelta(days=(d.weekday() + 1) % 7)
+
+
+def company_now(s, today):
+    """The figures now, compared with the last weekly report from an earlier week."""
+    row = s.query(db.WeeklyReport).filter(db.WeeklyReport.week < sunday_of(today).isoformat()).order_by(db.WeeklyReport.week.desc()).first()
+    return report.build(db.load_all(s)[0], today, json.loads(row.data) if row else None)
+
+
+def report_people(s):
+    return {x.id: x for x in s.query(User).filter(User.active, User.role.in_(("admin", "executive")))}
+
+
+@app.get("/api/overview")
+def overview(u: User = Depends(executives_only)):
+    with Session() as s:
+        rows = s.query(db.WeeklyReport).order_by(db.WeeklyReport.week.desc()).limit(12)
+        return {"now": company_now(s, cairo_today()), "mail": mail_ready(), "people": [{"id": x.id, "name": x.name, "email": x.email} for x in report_people(s).values()],
+                "past": [{"week": r.week, "state": r.state, "note": r.note, "count": json.loads(r.data)["count"]} for r in rows]}
+
+
+@app.get("/api/overview/{week}")
+def past_report(week: str, u: User = Depends(executives_only)):
+    with Session() as s:
+        row = s.get(db.WeeklyReport, week)
+        if not row:
+            raise HTTPException(404, "There is no report for that week")
+        return json.loads(row.data)
+
+
+@app.post("/api/overview/test")
+def test_report(request: Request, u: User = Depends(executives_only)):
+    """Send the report as it is now to the person asking, and nobody else."""
+    if not mail_ready():
+        raise HTTPException(400, "Email is not set up on the server yet.")
+    with Session() as s:
+        r = company_now(s, cairo_today())
+    try:
+        send_mail(u.email, report.subject(r), report.as_text(r, app_url(request)), report.as_html(r, app_url(request)))
+    except Exception as e:
+        raise HTTPException(502, f"The email could not be sent ({type(e).__name__}). Check the mail settings.")
+    return {"emailed": u.email}
+
+
+def run_weekly(today=None):
+    """Called every morning by the host's scheduler. Keeps one report a week, from the chosen day on, and emails it once.
+    Safe to call again at any time: a report is written once, and one caller at a time may send it."""
+    today = today or cairo_today()
+    week, R = sunday_of(today).isoformat(), db.WeeklyReport
+    with Session() as s:
+        conf = db.get_doc(s, "config", "report") or {}
+        try:
+            first = min(6, max(0, int(conf.get("day") or 0)))
+        except (TypeError, ValueError):
+            first = 0
+        if (today - sunday_of(today)).days < first:
+            return "not due"
+        row = s.get(R, week)
+        if not row:
+            s.add(R(week=week, data=json.dumps(company_now(s, today), ensure_ascii=False)))
+            try:
+                s.commit()
+            except IntegrityError:
+                s.rollback()
+            row = s.get(R, week)
+        chosen = {str(x) for x in conf.get("to") or []}
+        to = [x for x in report_people(s).values() if str(x.id) in chosen]
+        if not conf.get("on") or not to:
+            return "kept"
+        if not mail_ready():
+            return "kept; email is not set up"
+        # one try a day, by one caller
+        mine = s.query(R).filter(R.week == week, R.state.in_(("new", "failed", "sending")), R.tried < today.isoformat()).update({"state": "sending", "tried": today.isoformat()}, synchronize_session=False)
+        s.commit()
+        if not mine:
+            return "already handled"
+        r, url, bad, done = json.loads(row.data), os.environ.get("APP_URL") or str(conf.get("url") or ""), [], [x for x in (row.note or "").split("\n") if x.startswith("Sent to ")]
+        url = url.rstrip("/") if url.startswith("https://") else ""
+        for x in to:
+            if "Sent to " + x.email in done:
+                continue
+            try:
+                send_mail(x.email, report.subject(r), report.as_text(r, url), report.as_html(r, url))
+                done.append("Sent to " + x.email)
+            except Exception as e:
+                print(f"[traker] weekly report to {x.email} failed: {e}")
+                bad.append(f"Not sent to {x.email} ({type(e).__name__})")
+        s.query(R).filter(R.week == week).update({"state": "failed" if bad else "sent", "note": "\n".join(done + bad)}, synchronize_session=False)
+        s.commit()
+        return "failed" if bad else "sent"
 
 
 @app.get("/api/health")

@@ -5,19 +5,63 @@
   "installCommand": null,
   "outputDirectory": "frontend",
   "functions": {
-    "api/index.py": { "maxDuration": 30, "excludeFiles": "{frontend,samples,backend/tests,backend/data}/**" }
+    "api/index.py": {
+      "maxDuration": 30,
+      "excludeFiles": "{frontend,samples,backend/tests,backend/data}/**"
+    },
+    "api/weekly.py": {
+      "maxDuration": 60,
+      "excludeFiles": "{frontend,samples,backend/tests,backend/data}/**",
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    }
   },
-  "rewrites": [{ "source": "/api/(.*)", "destination": "/api/index" }],
+  "schedules": {
+    "weekly-report": {
+      "schedule": "0 7 * * *",
+      "timezone": "Africa/Cairo",
+      "function": "api/weekly"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/(.*)",
+      "destination": "/api/index"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "X-Frame-Options", "value": "DENY" },
-        { "key": "Referrer-Policy", "value": "same-origin" },
-        { "key": "Content-Security-Policy", "value": "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "same-origin"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'"
+        }
       ]
     },
-    { "source": "/(.*)\\.(js|css|html)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
+    {
+      "source": "/(.*)\\.(js|css|html)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    }
   ]
 }

@@ -160,6 +160,13 @@ project their department works on, and those their people are on. A seat marked 
   deactivating an account ends that person's sessions.
 - Serve the app over HTTPS in production.
 
+## Weekly report
+
+`api/weekly.py` runs every morning on Vercel (`schedules` in `vercel.json`, 07:00 Cairo) and calls `run_weekly()`. It keeps one
+report a week and, when it is switched on under CEO overview, emails it to the chosen Admin and Executive accounts. Email needs
+`MAIL_FROM` and either `RESEND_API_KEY` or `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`. On your own server, run
+`python3 -c "from app.main import run_weekly; print(run_weekly())"` in `backend/` once a day from cron, with the same environment.
+
 ## Modules
 
 | Module | Screens |
@@ -167,7 +174,7 @@ project their department works on, and those their people are on. A seat marked 
 | Home | My KPIs, timesheets, monthly timesheet, leave requests and balance, attendance, salary, appraisals, IT and R&D tickets, employee directory |
 | Team | My team (fill KPIs), timesheet and overtime approvals, leave approvals, manager appraisals, approval delegation |
 | Projects | Projects with deliverables and code tracker (A, B, C, D, Rejected) and hours breakdown, tasks, task progress, objectives |
-| Executive | Company KPIs, executive dashboard and project portfolio, department analytics |
+| Executive | CEO overview (each active project green, amber or red for time, hours, money and quality; what waits for a decision; last week in numbers; a weekly report kept and emailed), company KPIs, executive dashboard and project portfolio, department analytics |
 | Resources | Resource plan (each person's share of time per project by week or month, after leave and public holidays, with overload and free-time filters), capacity and hiring (engineers needed from the Year plan against people available, by department and project), planned against logged hours; everyone sees their own workload under Home |
 | Financial | Contracts with payment milestones linked to deliverables, client invoices (VAT, withholding tax, retention, currencies, partial payments, overdue ageing), supplier bills and expenses, budgets with forecast cost and profit at completion, cash flow forecast, hourly rates and overhead |
 | HR | Employees (seat, record and pay), attendance upload, payroll with CSV export, overtime analytics |
